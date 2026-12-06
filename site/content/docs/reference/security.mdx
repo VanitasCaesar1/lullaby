@@ -76,6 +76,23 @@ Lullaby rotates refresh tokens on each use unless the client turns it off
 - New token issued
 - Detects token theft
 
+Both refresh endpoints (`POST /token` with `grant_type=refresh_token`, and `POST /refresh`) claim the token in one
+database transaction, so of concurrent requests with the same token exactly one succeeds. Presenting a token that was
+already rotated is treated as theft: every session in its family is revoked and the request is refused
+(`invalid_grant` at `/token`, `invalid_refresh_token` at `/refresh`).
+
+A refresh token belongs to the client it was issued to:
+- At `/token` the client must authenticate (a confidential client with its secret), and a token that was issued to
+  another client, or belongs to a session that names no client (the hosted sign-in), is `invalid_grant`. The token is
+  not spent by that refusal.
+- `/refresh` takes no client authentication, so it refuses a confidential client's token with `invalid_client`. Refresh
+  it at `/token`. Public clients and the hosted sign-in refresh at `/refresh`.
+- A refresh never widens the original grant (RFC 6749 section 6). A `scope` that is not within the original scopes is
+  `invalid_scope`; a narrower `scope` narrows the new access token and ID token, and the refresh token keeps the original
+  grant. Without `scope` the new tokens carry the original scopes. A token from a client's own direct sign-in records
+  no scopes; its grant is the standard OpenID scopes (`openid`, `profile`, `email`, `offline_access`) that the client is
+  registered for.
+
 ## Rate Limiting
 
 Lullaby enforces rate limits:

@@ -1,4 +1,5 @@
 use axum::{extract::State, Json};
+use lullaby_common::{TokenInfo, TokenType};
 use lullaby_core::JwtService;
 use lullaby_storage::{RefreshRotation, RefreshRotationOutcome};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,11 @@ pub struct RefreshResponse {
 /// - This detects token theft: if attacker and user both try to refresh,
 ///   the second attempt triggers family revocation
 ///
+/// A refresh token issued to a confidential client is refused here with `invalid_client`
+/// (before the claim, so the token is not spent): such a token is redeemed only at `/token`,
+/// with that client's authentication. Public clients, and sessions with no client (the hosted
+/// sign-in), refresh here as before.
+///
 /// Because the claim happens before the user lookup and access-token mint, a
 /// failure after the claim (DB error, signing error) leaves the old token
 /// spent; the client must re-authenticate. Sessions of non-rotating clients are
@@ -45,6 +51,7 @@ pub struct RefreshResponse {
     request_body = RefreshRequest,
     responses(
         (status = 200, description = "Success", body = RefreshResponse),
+        (status = 400, description = "Bad request", body = crate::openapi::ErrorBody),
         (status = 403, description = "Forbidden", body = crate::openapi::ErrorBody),
         (status = 500, description = "Server error", body = crate::openapi::ErrorBody),
         (status = 429, description = "Too many requests", body = crate::openapi::ErrorBody),
@@ -56,6 +63,46 @@ pub async fn refresh(
     Json(req): Json<RefreshRequest>,
 ) -> Result<Json<RefreshResponse>, ApiError> {
     let refresh_token_hash = JwtService::hash_refresh_token(&req.refresh_token);
+
+    // A confidential client proves who it is at `/token`; this endpoint takes no client
+    // authentication, so a token issued to one cannot be redeemed here. Checked before the claim
+    // so the refusal does not spend the token. A spent or unknown token has no session to
+    // inspect and falls through to the claim (reuse detection). An unknown client fails closed.
+    let live = state
+        .storage
+        .sessions()
+        .get_by_refresh_hash(&refresh_token_hash)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to look up refresh token: {}", e);
+            ApiError::internal()
+        })?;
+    if let Some(client_id) = live.as_ref().and_then(|s| s.client_id.as_deref()) {
+        let client = state.storage.clients().get(client_id).await.map_err(|e| {
+            tracing::error!("Failed to load client: {}", e);
+            ApiError::internal()
+        })?;
+        if client.is_none_or(|c| c.secret_hash.is_some()) {
+            return Err(ApiError::from_code(
+                ErrorCode::InvalidClient,
+                "This refresh token belongs to a confidential client; refresh it at /token with client authentication",
+            ));
+        }
+    }
+    // The grant recorded for the token (client and scopes), carried to the rotated token so a
+    // later refresh at `/token` still knows what it covers.
+    let grant = match live.as_ref().and_then(|s| s.client_id.as_ref()) {
+        Some(_) => state
+            .storage
+            .tokens()
+            .get(&refresh_token_hash)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to load refresh grant: {}", e);
+                ApiError::internal()
+            })?,
+        None => None,
+    };
 
     let new_refresh_token = state.jwt_service.create_refresh_token();
     let rotation = RefreshRotation {
@@ -113,6 +160,27 @@ pub async fn refresh(
             ))
         }
     };
+
+    if let (true, Some(grant)) = (rotated, grant) {
+        let carried = TokenInfo {
+            token_hash: JwtService::hash_refresh_token(&new_refresh_token),
+            token_type: TokenType::Refresh,
+            created_at: chrono::Utc::now(),
+            expires_at: session.expires_at,
+            revoked: false,
+            ..grant
+        };
+        state.storage.tokens().create(&carried).await.map_err(|e| {
+            tracing::error!("Failed to record the rotated refresh grant: {}", e);
+            ApiError::internal()
+        })?;
+        if let Err(e) = state.storage.tokens().revoke(&refresh_token_hash).await {
+            tracing::warn!(
+                "Failed to revoke the record of a rotated refresh token: {}",
+                e
+            );
+        }
+    }
 
     // Get user
     let user = state

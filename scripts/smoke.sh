@@ -286,10 +286,6 @@ new_access="$(jq -r '.access_token // empty' <<< "$refreshed")"
 new_refresh="$(jq -r '.refresh_token // empty' <<< "$refreshed")"
 if [ -n "$new_access" ] && [ -n "$new_refresh" ] && [ "$new_refresh" != "$app_refresh" ]; then ok "refresh rotates the refresh token"
 else bad "refresh" "$refreshed"; fi
-old="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/token" -u "smoke-web:$web_secret" \
-  --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$app_refresh")"
-check "the rotated-out refresh token is refused" test "$old" != 200
-
 intro="$(curl -sS -X POST "$base/token/introspect" -u "smoke-web:$web_secret" --data-urlencode "token=$new_access")"
 check "introspection says the new access token is active" jqt '.active == true' <<< "$intro"
 
@@ -324,6 +320,11 @@ ui_after="$(curl -sS -o /dev/null -w '%{http_code}' "$base/userinfo" -H "authori
 check "the revoked session's access token is refused at /userinfo (401)" test "$ui_after" = 401
 intro_after="$(curl -sS -X POST "$base/token/introspect" -u "smoke-web:$web_secret" --data-urlencode "token=$new_access")"
 check "introspection says the revoked session's access token is inactive" jqt '.active == false' <<< "$intro_after"
+# A rotated-out refresh token is refused. It is replayed last: a replay revokes the whole token family (reuse
+# detection), which would end the session the checks above still use.
+old="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/token" -u "smoke-web:$web_secret" \
+  --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$app_refresh")"
+check "the rotated-out refresh token is refused" test "$old" != 200
 
 echo "== machine client: client credentials and an /internal route"
 m2m="$(curl -sS -X POST "$base/token" --data-urlencode grant_type=client_credentials \

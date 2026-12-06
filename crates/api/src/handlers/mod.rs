@@ -115,6 +115,8 @@ mod protection_tests;
 mod proven_identifier;
 pub mod reauth;
 pub mod refresh;
+#[cfg(test)]
+mod refresh_binding_tests;
 pub mod register;
 #[cfg(test)]
 mod register_unverified_tests;

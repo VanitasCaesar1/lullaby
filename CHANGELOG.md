@@ -44,6 +44,15 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 - `POST /credentials` (add a sign-in email or phone) needs proof of the current sign-in in the body, as an email
   change does: `password`, or `request_id` and `otp` from a code sent to a method the account already has. Without
   it the answer is `400`; a wrong proof is `401`. A stolen access token alone can no longer add a sign-in method.
+- `POST /refresh` refuses a refresh token that was issued to a confidential client with `400 invalid_client`, and does
+  not spend the token. That endpoint takes no client authentication; refresh such a token at `POST /token` with the
+  client's secret. Public clients and sessions from the hosted sign-in refresh at `/refresh` as before.
+- The refresh grant at `POST /token` needs a token that was issued to the authenticated client, with its grant
+  recorded: a token of another client, or one of a session that names no client (the hosted sign-in), is
+  `invalid_grant`. A `scope` wider than the original grant is `invalid_scope`; a narrower one narrows the new access
+  token, and leaving it out repeats the original grant. A token from a client's own direct sign-in (code, passkey,
+  social) records no grant: its grant is the standard OpenID scopes (`openid profile email offline_access`) the
+  client is registered for, where it used to be all four whatever the client's registration.
 
 ### Behaviour
 
@@ -212,6 +221,11 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 - LDAP sign-in refuses an empty password before it asks the directory. A name with an empty password is an
   unauthenticated bind, which many directories answer with success, so anyone could sign in as any directory account.
+- The refresh grant at `POST /token` claims the refresh token in one transaction, as `/refresh` does: of concurrent
+  requests with the same token exactly one succeeds, and presenting a token that was already rotated revokes the
+  session family and answers `invalid_grant`. Before, both requests could succeed and a replayed token was not
+  detected.
+
 - More dependencies with security advisories are updated: `rand` 0.8.6 and 0.9.5 (GHSA-cq8v-f236-94qc, unsound with a
   custom logger) and `webauthn-rs` 0.5.5 (GHSA-22w3-693w-x895, origin validation when subdomains are allowed).
 - Dependencies with security advisories are updated: `openssl` 0.10.82 (RUSTSEC-2026-0463, -0473 to -0479),

@@ -6,6 +6,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use lullaby_common::{oauth::scopes, IdTokenClaims, Session, TokenInfo, TokenType};
 use lullaby_core::{verify_pkce, JwtService, LullabyClaims};
+use lullaby_storage::{RefreshRotation, RefreshRotationOutcome};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
@@ -811,66 +812,165 @@ async fn handle_refresh_token(
     }
 
     let refresh_token_hash = JwtService::hash_refresh_token(refresh_token);
+    let server_error = || {
+        token_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            Some("Internal error"),
+        )
+    };
+    let invalid_grant =
+        |why: &'static str| token_error(StatusCode::BAD_REQUEST, "invalid_grant", Some(why));
 
-    // Find session by refresh token hash (direct lookup, matches refresh.rs pattern)
-    let mut session = state
+    // The grant recorded when the token was issued: the client it belongs to and the scopes it
+    // covers. Nothing is claimed until the token is known to be this client's, so a wrong client
+    // cannot spend someone else's token.
+    let grant = state
+        .storage
+        .tokens()
+        .get(&refresh_token_hash)
+        .await
+        .map_err(|_| server_error())?;
+    if let Some(info) = &grant {
+        if info.client_id != client_id || info.token_type != TokenType::Refresh {
+            return Err(invalid_grant("Refresh token was not issued to this client"));
+        }
+    }
+    let current = state
         .storage
         .sessions()
         .get_by_refresh_hash(&refresh_token_hash)
         .await
-        .map_err(|_| {
-            token_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "server_error",
-                Some("Internal error"),
-            )
-        })?
-        .ok_or_else(|| {
-            token_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                Some("Invalid refresh token"),
-            )
-        })?;
+        .map_err(|_| server_error())?;
 
-    // Replay detection: if session is revoked, the family was compromised
-    if session.is_revoked {
-        tracing::warn!(
-            session_id = %session.id,
-            user_id = %session.user_id,
-            family_id = ?session.family_id,
-            "Revoked session used in token endpoint — possible replay"
-        );
-        return Err(token_error(
-            StatusCode::BAD_REQUEST,
-            "invalid_grant",
-            Some("Refresh token has been revoked"),
-        ));
-    }
-
-    // Idle and absolute lifetime of the session's class, recorded when it was created.
-    let lifetime = session.lifetime();
-    let refreshed_at = Utc::now();
-    let Some(new_expires_at) = session.refreshed_expiry(refreshed_at, lifetime) else {
-        let _ = state.storage.sessions().delete(session.id).await;
-        return Err(token_error(
-            StatusCode::BAD_REQUEST,
-            "invalid_grant",
-            Some("Refresh token expired"),
-        ));
-    };
-    let absolute_deadline = session.absolute_deadline(lifetime);
-
-    // Validate client_id matches the token info (if we have token info)
-    if let Ok(Some(token_info)) = state.storage.tokens().get(&refresh_token_hash).await {
-        if token_info.client_id != client_id {
-            return Err(token_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                Some("client_id mismatch"),
-            ));
+    // `scopes` is only known for a live token: a spent or unknown one is decided by the claim
+    // below (reuse revokes the family). A live token with no recorded grant is refused (RFC 6749
+    // §6): there is nothing to bound its scopes by, and no default is assumed.
+    let mut scopes: Option<(Vec<String>, Vec<String>)> = None;
+    let mut pre_lifetime_expiry = None;
+    if let Some(live) = &current {
+        if live
+            .client_id
+            .as_deref()
+            .is_some_and(|owner| owner != client_id)
+        {
+            return Err(invalid_grant("Refresh token was not issued to this client"));
         }
+        // No recorded grant: a direct sign-in made by this client (native apps sign in with a
+        // code or passkey and hold the refresh token, with no authorization request). Its
+        // session names the client, which binds it; with no scopes recorded, the grant is the
+        // standard OpenID scopes the client is registered for, never more. A session of no client
+        // (the hosted sign-in) is nobody's to redeem here.
+        let granted = match grant {
+            Some(info) => info.scopes,
+            None if live.client_id.as_deref() == Some(client_id.as_str()) => {
+                direct_sign_in_scopes(&client)
+            }
+            None => return Err(invalid_grant("Refresh token is not bound to a client")),
+        };
+        let effective = match req.scope.as_deref() {
+            Some(requested) => {
+                let mut asked: Vec<String> = Vec::new();
+                for scope in requested.split_whitespace() {
+                    if !granted.iter().any(|s| s == scope) {
+                        return Err(token_error(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_scope",
+                            Some("Requested scope exceeds the original grant"),
+                        ));
+                    }
+                    if !asked.iter().any(|s| s == scope) {
+                        asked.push(scope.to_string());
+                    }
+                }
+                if asked.is_empty() {
+                    granted.clone()
+                } else {
+                    asked
+                }
+            }
+            None => granted.clone(),
+        };
+        pre_lifetime_expiry = live.refreshed_expiry(Utc::now(), live.lifetime());
+        scopes = Some((granted, effective));
     }
+
+    // Claim the token: one transaction, so of concurrent requests with the same token exactly
+    // one rotates; a spent token being presented again revokes the whole family, as `/refresh`.
+    // The new token's grant is recorded first, so a client never holds a token with no grant.
+    let new_refresh_token = state.jwt_service.create_refresh_token();
+    let new_refresh_hash = JwtService::hash_refresh_token(&new_refresh_token);
+    let mut new_grant_recorded = false;
+    if let (true, Some((granted, _)), Some(user_id)) = (
+        client.rotate_refresh_tokens,
+        &scopes,
+        current.as_ref().map(|s| s.user_id),
+    ) {
+        let now = Utc::now();
+        let info = TokenInfo {
+            token_hash: new_refresh_hash.clone(),
+            token_type: TokenType::Refresh,
+            client_id: client_id.clone(),
+            user_id,
+            scopes: granted.clone(),
+            created_at: now,
+            expires_at: pre_lifetime_expiry
+                .unwrap_or_else(|| state.jwt_service.refresh_token_expiry()),
+            revoked: false,
+        };
+        state
+            .storage
+            .tokens()
+            .create(&info)
+            .await
+            .map_err(|_| server_error())?;
+        new_grant_recorded = true;
+    }
+    // Taken before the claim, which stamps the new expiry from its own clock.
+    let refreshed_at = Utc::now();
+    let outcome = state
+        .storage
+        .sessions()
+        .rotate_refresh(
+            &refresh_token_hash,
+            RefreshRotation {
+                new_refresh_hash: new_refresh_hash.clone(),
+            },
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to rotate refresh token: {}", e);
+            server_error()
+        })?;
+    let (session, rotated) = match outcome {
+        RefreshRotationOutcome::Rotated(session) => (session, true),
+        RefreshRotationOutcome::Extended(session) => (session, false),
+        RefreshRotationOutcome::Invalid => return Err(invalid_grant("Invalid refresh token")),
+        RefreshRotationOutcome::ReuseDetected {
+            session_id,
+            family_id,
+        } => {
+            tracing::warn!(
+                session_id = %session_id,
+                family_id = ?family_id,
+                "Spent refresh token replayed at the token endpoint, token family revoked"
+            );
+            return Err(invalid_grant("Invalid refresh token"));
+        }
+        RefreshRotationOutcome::Revoked { session_id } => {
+            tracing::warn!(
+                session_id = %session_id,
+                "Revoked session used at the token endpoint, possible replay"
+            );
+            return Err(invalid_grant("Refresh token has been revoked"));
+        }
+        RefreshRotationOutcome::Expired => return Err(invalid_grant("Refresh token expired")),
+    };
+    let Some((granted_scopes, token_scopes)) = scopes else {
+        return Err(invalid_grant("Invalid refresh token"));
+    };
+    let new_expires_at = session.expires_at;
+    let absolute_deadline = session.absolute_deadline(session.lifetime());
 
     // Get user
     let user = state
@@ -942,25 +1042,8 @@ async fn handle_refresh_token(
             )
         })?;
 
-    // Store new access token info — get scopes from token store if available
+    // Store new access token info; its scopes are the original grant, or what was asked of it.
     let now = Utc::now();
-    let token_scopes = state
-        .storage
-        .tokens()
-        .get(&refresh_token_hash)
-        .await
-        .ok()
-        .flatten()
-        .map(|ti| ti.scopes)
-        .unwrap_or_else(|| {
-            vec![
-                "openid".to_string(),
-                "profile".to_string(),
-                "email".to_string(),
-                "offline_access".to_string(),
-            ]
-        });
-
     let access_token_hash = JwtService::hash_refresh_token(&access_token);
     let access_token_info = TokenInfo {
         token_hash: access_token_hash,
@@ -1022,63 +1105,51 @@ async fn handle_refresh_token(
     // Rotating (the default): a new refresh token on every refresh. Non-rotating: one refresh
     // token for the session's life, for a client that keeps its tokens server-side (a BFF in an
     // encrypted httpOnly cookie), where rotation adds little and races between concurrent
-    // requests sign people out.
-    let rotates = client.rotate_refresh_tokens;
-
-    let (response_refresh_token, response_scope) = if !rotates {
-        // ── NON-ROTATING ──
-        // Keep the same refresh token hash, just extend the session
-        session.last_used = now;
-        session.expires_at = new_expires_at;
-        let _ = state.storage.sessions().update(&session).await;
-
-        tracing::info!(
-            user_id = %user.id,
-            client_id = %client_id,
-            "Tokens refreshed (no rotation, session extended)"
-        );
-
-        // Don't send a new refresh_token — client keeps the existing one
-        (None, Some(token_scopes.join(" ")))
-    } else {
-        // ── ROTATING ──
-        let new_refresh_token = state.jwt_service.create_refresh_token();
-        let new_refresh_hash = JwtService::hash_refresh_token(&new_refresh_token);
-
-        session.refresh_token_hash = new_refresh_hash.clone();
-        session.rotated_at = Some(now);
-        session.last_used = now;
-        session.rotation_count += 1;
-        session.expires_at = new_expires_at;
-        let _ = state.storage.sessions().update(&session).await;
-
-        // Store new refresh token info
-        let new_refresh_info = TokenInfo {
-            token_hash: new_refresh_hash,
-            token_type: TokenType::Refresh,
-            client_id: client_id.clone(),
-            user_id: user.id,
-            scopes: token_scopes.clone(),
-            created_at: now,
-            expires_at: new_expires_at,
-            revoked: false,
-        };
-        let _ = state.storage.tokens().create(&new_refresh_info).await;
-
-        // Revoke old refresh token info
-        if let Ok(Some(mut old_info)) = state.storage.tokens().get(&refresh_token_hash).await {
-            old_info.revoked = true;
-            let _ = state.storage.tokens().create(&old_info).await;
+    // requests sign people out. The claim above already did the session's side of either.
+    let rotates = rotated;
+    let response_refresh_token = if rotated {
+        if !new_grant_recorded {
+            // The client's setting changed while the request ran: record the grant now.
+            let info = TokenInfo {
+                token_hash: new_refresh_hash,
+                token_type: TokenType::Refresh,
+                client_id: client_id.clone(),
+                user_id: user.id,
+                scopes: granted_scopes,
+                created_at: now,
+                expires_at: new_expires_at,
+                revoked: false,
+            };
+            state
+                .storage
+                .tokens()
+                .create(&info)
+                .await
+                .map_err(|_| server_error())?;
         }
-
+        // The spent token's record stops answering as active; replaying it hits the reuse check.
+        if let Err(e) = state.storage.tokens().revoke(&refresh_token_hash).await {
+            tracing::warn!(
+                "Failed to revoke the record of a rotated refresh token: {}",
+                e
+            );
+        }
         tracing::info!(
             user_id = %user.id,
             client_id = %client_id,
             "Tokens refreshed (refresh token rotated)"
         );
-
-        (Some(new_refresh_token), Some(token_scopes.join(" ")))
+        Some(new_refresh_token)
+    } else {
+        tracing::info!(
+            user_id = %user.id,
+            client_id = %client_id,
+            "Tokens refreshed (no rotation, session extended)"
+        );
+        // Don't send a new refresh_token: the client keeps the existing one.
+        None
     };
+    let response_scope = Some(token_scopes.join(" "));
 
     // Audit: record token refresh
     let audit = lullaby_common::AuditLog::new(user.id, lullaby_common::AuditAction::TokenIssued)
@@ -1101,6 +1172,21 @@ async fn handle_refresh_token(
         refresh_absolute_expires_at: Some(absolute_deadline),
         session_id: Some(session.id.to_string()),
     }))
+}
+
+/// The scopes of a refresh token that came from a direct sign-in by `client`, which records
+/// none: the standard OpenID scopes (and `offline_access`) that the client is registered for.
+fn direct_sign_in_scopes(client: &lullaby_common::OAuthClient) -> Vec<String> {
+    [
+        scopes::OPENID,
+        scopes::PROFILE,
+        scopes::EMAIL,
+        scopes::OFFLINE_ACCESS,
+    ]
+    .into_iter()
+    .filter(|s| client.scopes.iter().any(|c| c == s))
+    .map(String::from)
+    .collect()
 }
 
 fn extract_client_credentials(
