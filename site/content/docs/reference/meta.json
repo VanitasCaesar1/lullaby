@@ -6,7 +6,8 @@
     "responses",
     "flows",
     "security",
-    "database",
-    "asvs"
+    "threat-model",
+    "asvs",
+    "database"
   ]
 }
