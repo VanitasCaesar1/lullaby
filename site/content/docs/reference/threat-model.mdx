@@ -101,8 +101,8 @@ Each threat has the control in Lullaby and what the operator must do. STRIDE let
 
 | Threat | Control | Operator duty |
 |---|---|---|
-| Triggering many code sends | `otp` tier of 5 a minute per address; per-number budgets; S7 alerts operators when sends in an hour pass a multiple of the recent median; a hard ceiling of 2,000 sign-in SMS per hour refuses further sends (`SMS_HARD_CEILING`, `sms_ceiling` in `crates/api/src/protection.rs`) | Set `PLATFORM_ALERT_EMAIL`; replace the ceiling with about three times your real peak; set spend caps at the provider |
-| Sends to premium or high-cost countries | No country allow-list yet (see gaps) | Restrict countries at the provider |
+| Triggering many code sends | `otp` tier of 5 a minute per address; per-number budgets; S7 alerts operators when sends in an hour pass a multiple of the recent median; a ceiling on SMS sends per hour across the deployment (`[sms] hourly_ceiling`, 2,000 by default) and optional per-country hourly budgets (`country_hourly_limits`) refuse further sends with `429 rate_limited`; when the cache that counts them is down, sends are refused (`503 rate_limit_unavailable`) unless `fail_open_when_cache_down` is set (`admit_sms` in `crates/api/src/protection.rs`) | Set `PLATFORM_ALERT_EMAIL`; set the ceiling to about three times your real peak; set spend caps at the provider |
+| Sends to premium or high-cost countries | `[sms] allowed_country_codes` and `blocked_prefixes` refuse a number before the provider is called (`400 phone_number_rejected`) | List the countries you serve; every country is allowed until you do |
 
 ### SSRF (I, E)
 
@@ -181,13 +181,8 @@ Other redirect parameters (for example a post-sign-in `redirect`) were not trace
 These were found or confirmed in a security review in December 2026. They are open on `main` unless the text says
 they are being fixed.
 
-- **SMS destinations.** SMS sending has budgets and an hourly ceiling, but the ceiling delays sends rather than
-  refusing them, the budget check lets sends through when the cache is unavailable, and there is no country
-  allow-list or premium-prefix block.
 - **Consent for upstream sign-in.** Social and upstream browser sign-in for third-party apps does not show the consent
   screen.
-- **LDAP TLS settings.** The `danger_accept_invalid_certs` and `ca_cert_path` settings are stored but not applied
-  (`crates/auth/src/ldap.rs`). Use a network you trust for LDAP until this is fixed.
 - **XXE.** Not verified, as noted above.
 - **`rsa` timing advisory (RUSTSEC-2023-0071).** Waived in `.cargo/audit.toml`: the `rsa` crate is used only to sign
   RS256 access tokens with a local key, and the attack needs an oracle that decrypts attacker-chosen ciphertexts, which

@@ -40,21 +40,21 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V4 API and web service | 10 | 1 | 2 | 0 | 0 | 7 |
 | V5 File handling | 9 | 5 | 2 | 0 | 1 | 1 |
 | V6 Authentication | 35 | 18 | 6 | 8 | 3 | 0 |
-| V7 Session management | 18 | 10 | 2 | 6 | 0 | 0 |
+| V7 Session management | 18 | 11 | 2 | 5 | 0 | 0 |
 | V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
 | V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
 | V10 OAuth and OIDC | 29 | 19 | 3 | 5 | 0 | 2 |
 | V11 Cryptography | 14 | 4 | 2 | 6 | 1 | 1 |
-| V12 Secure communication | 9 | 0 | 0 | 7 | 0 | 2 |
+| V12 Secure communication | 9 | 1 | 0 | 6 | 0 | 2 |
 | V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
 | V14 Data protection | 9 | 3 | 1 | 5 | 0 | 0 |
 | V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **114** | **38** | **61** | **8** | **32** |
+| **All** | **253** | **116** | **38** | **59** | **8** | **32** |
 
 
-Of the 221 requirements that apply, 51.6 percent are met. Counting met, untested rows as well, 68.8 percent have a control in place.
+Of the 221 requirements that apply, 52.5 percent are met. Counting met, untested rows as well, 69.7 percent have a control in place.
 
 ## Known gaps
 
@@ -63,8 +63,6 @@ These come from the December 2026 security review. Each is a gap or a partial co
 | Area | Requirements | What is missing |
 |---|---|---|
 | Consent for social and upstream sign-in | 10.7.1 | Browser sign-in through a social or upstream provider for a third-party app does not show the consent page. |
-| Suspended accounts | 7.4.2 | A suspended account can get tokens on some sign-in paths. Refresh, the code paths and the password path refuse it; the review found paths that do not. |
-| LDAP TLS settings | 12.3.1, 12.3.2 | The TLS settings configured for LDAP are not applied to the connection. |
 | Default password policy | 6.2.5, 6.2.9 | The default policy requires an uppercase letter, a lowercase letter and a digit, and it counts bytes, not characters, against the length limits. |
 | Audit chain | 16.4.2 | Each audit row hashes the one before it with plain SHA-256 and no key, so someone who can write the database can recompute the chain. |
 
@@ -238,7 +236,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **7.3.1** (L2) An inactivity timeout is enforced | Idle limit stored on the session; browser sessions end after one idle hour | `handlers/token_lifetime_tests.rs::a_browser_session_idle_for_over_an_hour_is_over` | met |
 | **7.3.2** (L2) An absolute session lifetime is enforced | Absolute deadline stored on the session; refresh cannot pass it | `handlers/token_lifetime_tests.rs::a_browser_session_past_its_day_is_over`<br />`storage/tests/refresh_rotation.rs::a_session_past_its_absolute_lifetime_ends` | met |
 | **7.4.1** (L1) Ended sessions cannot be used again | Logout revokes the session; its refresh token and access tokens are refused at once | `security_flow_tests.rs::logout_ends_the_session_so_its_refresh_token_stops_working`<br />`handlers/revoke_tests.rs::a_revoked_access_token_is_refused_everywhere_while_its_session_lives` | met |
-| **7.4.2** (L1) Sessions end when an account is disabled or deleted | Suspending an account through the admin route revokes its sessions and tokens; refresh and the code and password sign-in paths refuse a suspended account, but the review found sign-in paths that still issue tokens to one | `middleware.rs::suspending_through_the_admin_route_revokes_sessions_and_tokens`<br />`handlers/suspended_tests.rs::refresh_refuses_a_suspended_account_and_still_serves_an_active_one` | partial |
+| **7.4.2** (L1) Sessions end when an account is disabled or deleted | Suspending an account through the admin route revokes its sessions and tokens; every path that mints tokens, a session or an authorization code checks the account status first (`ensure_user_active`): password, email and SMS codes, magic links, native and browser social and upstream sign-in, the code exchange, refresh and impersonation | `middleware.rs::suspending_through_the_admin_route_revokes_sessions_and_tokens`<br />`handlers/suspended_tests.rs::refresh_refuses_a_suspended_account_and_still_serves_an_active_one`<br />`handlers/token_suspended_tests.rs::suspended_user_cannot_redeem_an_authorization_code`<br />`handlers/passwordless_sign_up_tests.rs::an_email_code_gives_a_suspended_or_retired_account_no_tokens`<br />`handlers/social_tests.rs::native_social_sign_in_gives_a_suspended_or_retired_account_no_tokens` | met |
 | **7.4.3** (L2) Other sessions can be ended after a factor change | A password or email change revokes the other sessions automatically; the same is not shown for adding or removing a passkey or authenticator app | `handlers/session_revoke_on_change_tests.rs::password_change_revokes_other_sessions_and_keeps_the_callers` | partial |
 | **7.4.4** (L2) Logout is easy to reach on authenticated pages | The user menu in `web/src/components/Sidebar.tsx` offers Sign out; other layouts were not checked | none | met, untested |
 | **7.4.5** (L2) Administrators can end a user's sessions | `POST /admin/users/:id/sessions/revoke` (behind step-up) and `DELETE /admin/sessions/:id` | `handlers/admin_users_tests.rs::sign_out_everywhere_ends_every_session_of_that_user_only`<br />`handlers/admin_status_tests.rs::revoking_a_session_checks_its_account_and_audits_only_real_revocations` | met |
@@ -333,8 +331,8 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **12.1.3** (L2) mTLS client certificates are validated | N/A: no mTLS authentication | none | N/A |
 | **12.2.1** (L1) TLS for all client connections, no fallback | HSTS on every response; outbound webhooks, log streams and IdP metadata are https only; inbound TLS is the proxy's | `auth/src/net_guard.rs::private_loopback_http_and_cgnat_urls_refused` | partial |
 | **12.2.2** (L1) Publicly trusted certificates | N/A: certificates belong to the operator's proxy | none | N/A |
-| **12.3.1** (L2) TLS for every inbound and outbound connection | Outbound HTTP is https only; database and cache TLS depend on the operator's URLs (`sqlx` with rustls); LDAP TLS settings are not applied | none | partial |
-| **12.3.2** (L2) TLS clients validate certificates | HTTP clients validate by default; the LDAP client ignores the configured TLS settings (`crates/auth/src/ldap.rs` builds plain `LdapConnSettings`) | none | partial |
+| **12.3.1** (L2) TLS for every inbound and outbound connection | Outbound HTTP is https only; database and cache TLS depend on the operator's URLs (`sqlx` with rustls); LDAP refuses `ldap://` unless `[ldap.tls] starttls` or `allow_plaintext` is set | `auth/src/ldap.rs::plain_ldap_is_refused_without_starttls_or_allow_plaintext` | partial |
+| **12.3.2** (L2) TLS clients validate certificates | HTTP clients validate by default; the LDAP client validates against the system roots plus `ca_cert_path`, and skips validation only when the operator sets `danger_accept_invalid_certs` | `auth/src/ldap.rs::a_valid_ca_file_loads`<br />`auth/src/ldap.rs::a_ca_file_with_no_certificate_is_refused` | met |
 | **12.3.3** (L2) TLS between internal HTTP services | OpenFGA and the peer console are operator-set URLs; the peer URL must be https, no check of OpenFGA's scheme was found | `common/src/config.rs::public_bind_needs_deployment_name_and_an_https_peer_when_one_is_set` | partial |
 | **12.3.4** (L2) Internal services use trusted certificates | Library defaults; no pinning or private CA setting | none | partial |
 
