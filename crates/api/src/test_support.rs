@@ -1664,7 +1664,14 @@ pub async fn spawn_stub(key: Arc<RsaKeyPair>) -> Stub {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind stub provider");
-    let base = format!("http://{}", listener.local_addr().expect("stub address"));
+    // A path unique to this stub: the provider key cache is per issuer and lives for the whole
+    // test process, and a later test can be given the port of one that has finished. With the
+    // port alone as the issuer, that test would be checked against the old stub's keys.
+    let prefix = format!("/{}", uuid::Uuid::new_v4().simple());
+    let base = format!(
+        "http://{}{prefix}",
+        listener.local_addr().expect("stub address")
+    );
     let stub = Stub {
         base,
         key,
@@ -1684,6 +1691,7 @@ pub async fn spawn_stub(key: Arc<RsaKeyPair>) -> Stub {
         .route("/jwks", get(stub_jwks))
         .route("/token", post(stub_token))
         .with_state(stub.clone());
+    let router = Router::new().nest(&prefix, router);
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
