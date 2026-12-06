@@ -753,10 +753,13 @@ mod tests {
         let res = super::super::social::complete_social_web_login(
             &state,
             &user,
-            "https://app.example.invalid/callback",
-            "test-client",
+            &super::super::authorize::AuthorizeRequest {
+                client_id: "test-client".to_string(),
+                redirect_uri: "https://app.example.invalid/callback".to_string(),
+                state: Some("st-1".to_string()),
+                ..Default::default()
+            },
             &axum::http::HeaderMap::new(),
-            Some("st-1"),
         )
         .await
         .unwrap();

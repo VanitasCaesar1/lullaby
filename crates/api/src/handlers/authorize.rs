@@ -67,7 +67,7 @@ pub const AUTHORIZE_PARAMS: &[(&str, ParamStatus)] = &[
     ("request", ParamStatus::Refused),
 ];
 
-#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[derive(Debug, Clone, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AuthorizeRequest {
     pub response_type: String,
@@ -237,6 +237,75 @@ fn must_show_login(prompt: Option<&str>) -> bool {
     prompt.is_some_and(|p| p.split_whitespace().any(|v| v == "login"))
 }
 
+/// What `/authorize` refuses about a request before it signs anyone in or issues anything, as the
+/// `error` and `error_description` of the redirect to the app (the redirect URI is registered by
+/// now): a parameter Lullaby refuses (`request`, `prompt=none`, `prompt=select_account`), a scope
+/// the client is not registered for, a public client without PKCE, and a `code_challenge_method`
+/// other than S256. The browser social and upstream sign-ins apply the same function, so the
+/// three cannot drift.
+pub(crate) fn request_refusal(
+    client: &lullaby_common::OAuthClient,
+    params: &AuthorizeRequest,
+) -> Option<(&'static str, &'static str)> {
+    if let Some((code, description)) = refused_param(params) {
+        return Some((code.as_str(), description));
+    }
+    let scopes: Vec<String> = params.scope.split_whitespace().map(String::from).collect();
+    if !client.are_scopes_valid(&scopes) {
+        return Some(("invalid_scope", "Requested scope is not allowed"));
+    }
+    // PKCE enforcement (RFC 7636): public clients MUST use PKCE
+    if client.client_type == lullaby_common::ClientType::Public && params.code_challenge.is_none() {
+        return Some((
+            "invalid_request",
+            "Public clients must use PKCE (code_challenge required)",
+        ));
+    }
+    if let Some(ref method) = params.code_challenge_method {
+        // NM2 FIX: Only accept S256. The 'plain' method provides no security benefit
+        // and is rejected at the token endpoint anyway (pkce.rs). Reject early to avoid
+        // a confusing round-trip where the client gets a code but can't exchange it.
+        if method != "S256" {
+            return Some((
+                "invalid_request",
+                "Only S256 code_challenge_method is supported",
+            ));
+        }
+        if params.code_challenge.is_none() {
+            return Some((
+                "invalid_request",
+                "code_challenge required when code_challenge_method is provided",
+            ));
+        }
+    }
+    None
+}
+
+/// Whether a signed-in person has already answered the consent question for `scopes`: a
+/// first-party client never asks, a third-party client asks until every scope was granted once,
+/// and `prompt=consent` (`force_consent`) asks again. `false` sends the person to the consent
+/// screen.
+pub(crate) async fn consent_satisfied(
+    state: &AppState,
+    user_id: Uuid,
+    client: &lullaby_common::OAuthClient,
+    scopes: &[String],
+    force_consent: bool,
+) -> bool {
+    if force_consent {
+        return false;
+    }
+    // First-party apps skip consent
+    if client.first_party {
+        return true;
+    }
+    // Check existing consent: all requested scopes must already be consented
+    match state.storage.consent().get(user_id, &client.id).await {
+        Ok(Some(existing)) => scopes.iter().all(|s| existing.scopes.contains(s)),
+        _ => false,
+    }
+}
+
 /// GET /authorize — Authorization endpoint
 #[utoipa::path(
     get,
@@ -333,58 +402,16 @@ pub async fn authorize(
         ));
     }
 
-    // Parameters Lullaby refuses go back to the app (the redirect URI is registered by now).
-    if let Some((code, description)) = refused_param(&params) {
+    if let Some((error, description)) = request_refusal(&client, &params) {
         return redirect_error(
             &params.redirect_uri,
-            code.as_str(),
+            error,
             description,
             params.state.as_deref(),
         );
     }
 
     let scopes: Vec<String> = params.scope.split_whitespace().map(String::from).collect();
-
-    if !client.are_scopes_valid(&scopes) {
-        return redirect_error(
-            &params.redirect_uri,
-            "invalid_scope",
-            "Requested scope is not allowed",
-            params.state.as_deref(),
-        );
-    }
-
-    // PKCE enforcement (RFC 7636): public clients MUST use PKCE
-    if client.client_type == lullaby_common::ClientType::Public && params.code_challenge.is_none() {
-        return redirect_error(
-            &params.redirect_uri,
-            "invalid_request",
-            "Public clients must use PKCE (code_challenge required)",
-            params.state.as_deref(),
-        );
-    }
-
-    if let Some(ref method) = params.code_challenge_method {
-        // NM2 FIX: Only accept S256. The 'plain' method provides no security benefit
-        // and is rejected at the token endpoint anyway (pkce.rs). Reject early to avoid
-        // a confusing round-trip where the client gets a code but can't exchange it.
-        if method != "S256" {
-            return redirect_error(
-                &params.redirect_uri,
-                "invalid_request",
-                "Only S256 code_challenge_method is supported",
-                params.state.as_deref(),
-            );
-        }
-        if params.code_challenge.is_none() {
-            return redirect_error(
-                &params.redirect_uri,
-                "invalid_request",
-                "code_challenge required when code_challenge_method is provided",
-                params.state.as_deref(),
-            );
-        }
-    }
 
     // If prompt=consent, force consent screen even if already granted
     let force_consent = params.prompt.as_deref() == Some("consent");
@@ -395,20 +422,8 @@ pub async fn authorize(
     match user_id.filter(|_| !force_login) {
         Some(Extension(uid)) => {
             // User is logged in — check consent
-            if client.first_party && !force_consent {
-                // First-party apps skip consent
+            if consent_satisfied(&state, uid, &client, &scopes, force_consent).await {
                 return generate_auth_code(&state, uid, claims.as_ref(), &params).await;
-            }
-
-            // Check existing consent
-            if !force_consent {
-                if let Ok(Some(existing)) = state.storage.consent().get(uid, &client.id).await {
-                    // Check if all requested scopes are already consented
-                    let all_covered = scopes.iter().all(|s| existing.scopes.contains(s));
-                    if all_covered {
-                        return generate_auth_code(&state, uid, claims.as_ref(), &params).await;
-                    }
-                }
             }
 
             // The consent screen is the hosted page /authorize/consent (React, on the sign-in frame, translated),
@@ -1042,7 +1057,7 @@ fn build_redirect(redirect_uri: &str, code: &str, state: Option<&str>) -> Redire
     Redirect::to(&url)
 }
 
-async fn generate_auth_code(
+pub(crate) async fn generate_auth_code(
     state: &AppState,
     user_id: Uuid,
     claims: Option<&lullaby_core::Claims>,
@@ -1094,7 +1109,7 @@ async fn generate_auth_code(
     )))
 }
 
-fn redirect_error(
+pub(crate) fn redirect_error(
     redirect_uri: &str,
     error: &str,
     description: &str,

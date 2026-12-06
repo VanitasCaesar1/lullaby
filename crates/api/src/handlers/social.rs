@@ -44,6 +44,7 @@ use lullaby_storage::{device_info_from_headers, CreateLink};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::authorize::{redirect_error, AuthorizeRequest};
 use super::mfa_policy::SignInOutcome;
 use super::org_sign_in::{require_org_sign_in, SignInError, SignInMethod};
 use crate::error::{ApiError, ErrorCode};
@@ -786,13 +787,114 @@ pub struct SocialAuthorizeQuery {
     /// `link` = attach provider to the authenticated user (requires Bearer token).
     #[serde(default)]
     pub mode: Option<String>,
+    /// The scopes the app asks for, as for `/authorize`. Default: `openid profile email
+    /// offline_access`, limited to the scopes the client is registered for.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The app's own `state`, echoed back on the final redirect.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// PKCE challenge, as for `/authorize`. Required for a public client.
+    #[serde(default)]
+    pub code_challenge: Option<String>,
+    /// `S256`, the only method.
+    #[serde(default)]
+    pub code_challenge_method: Option<String>,
+    /// The OpenID Connect `nonce` the app wants in the ID token.
+    #[serde(default)]
+    pub nonce: Option<String>,
+    /// As for `/authorize`: `consent` asks for consent again; `none` and `select_account` are
+    /// refused.
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
+/// The longest value accepted for any of the app's own parameters.
+const MAX_APP_PARAM_LEN: usize = 2048;
+
+/// What the app asked for, as the same request `/authorize` would have received.
+fn app_request(q: &SocialAuthorizeQuery) -> AuthorizeRequest {
+    let keep = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
+    AuthorizeRequest {
+        response_type: "code".to_string(),
+        client_id: q.client_id.clone(),
+        redirect_uri: q.redirect_uri.clone(),
+        scope: q.scope.clone().unwrap_or_default(),
+        state: keep(&q.state),
+        code_challenge: keep(&q.code_challenge),
+        code_challenge_method: keep(&q.code_challenge_method),
+        nonce: keep(&q.nonce),
+        prompt: keep(&q.prompt),
+        ..Default::default()
+    }
+}
+
+/// The scopes a browser sign-in asks for when the app names none: the usual four, limited to what
+/// the client is registered for (a client that cannot have `offline_access` simply gets none).
+fn default_scope(client: &lullaby_common::OAuthClient) -> String {
+    SOCIAL_WEB_SCOPES
+        .iter()
+        .filter(|s| client.scopes.iter().any(|c| c == *s))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Apply to a browser sign-in's request what `/authorize` applies to its own, before the browser
+/// leaves for the provider (and again before a code is issued): the length caps, the default
+/// scope and `authorize::request_refusal` (scope allowlist, PKCE, `prompt`, the method).
+/// `Ok(Some(response))` is the redirect to the app that says what was refused; `Err` is an
+/// unknown client. `params.scope` is filled in with the default when the app named none.
+pub(crate) async fn check_app_request(
+    state: &AppState,
+    params: &mut AuthorizeRequest,
+) -> Result<Option<Response>, ApiError> {
+    let too_long = [
+        Some(params.scope.as_str()),
+        params.state.as_deref(),
+        params.code_challenge.as_deref(),
+        params.code_challenge_method.as_deref(),
+        params.nonce.as_deref(),
+        params.prompt.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|v| v.len() > MAX_APP_PARAM_LEN);
+    if too_long {
+        return Err(ApiError::from_code(
+            ErrorCode::InvalidRequest,
+            "Parameter too long",
+        ));
+    }
+    let client = state
+        .storage
+        .clients()
+        .get(&params.client_id)
+        .await?
+        .ok_or_else(|| ApiError::from_code(ErrorCode::InvalidClient, "Unknown client"))?;
+    if params.scope.trim().is_empty() {
+        params.scope = default_scope(&client);
+    }
+    Ok(
+        super::authorize::request_refusal(&client, params).map(|(error, description)| {
+            redirect_error(
+                &params.redirect_uri,
+                error,
+                description,
+                params.state.as_deref(),
+            )
+            .map_or_else(IntoResponse::into_response, IntoResponse::into_response)
+        }),
+    )
 }
 
 /// GET /social/google/authorize — redirect the browser to Google.
 ///
 /// # Errors
 /// `400` `social_provider_not_configured` if Google has no web client id; `400` if
-/// `client_id` is not a registered client or `redirect_uri` is not one of its URIs.
+/// `client_id` is not a registered client or `redirect_uri` is not one of its URIs. A request
+/// `/authorize` would refuse (a scope the client lacks, no PKCE for a public client) goes back
+/// to the app with the OAuth error.
 #[utoipa::path(
     get,
     path = "/social/google/authorize",
@@ -800,7 +902,7 @@ pub struct SocialAuthorizeQuery {
     operation_id = "google_authorize",
     params(SocialAuthorizeQuery),
     responses(
-        (status = 307, description = "Redirect to Google"),
+        (status = 307, description = "Redirect to Google, or back to the app with an OAuth error (`invalid_scope`, `invalid_request`) when the request would not pass `/authorize`"),
         (status = 400, description = "`social_provider_not_configured`, an unknown client or a redirect_uri the client has not registered", body = crate::openapi::ErrorBody),
         (status = 429, description = "Too many requests", body = crate::openapi::ErrorBody)
     )
@@ -817,7 +919,9 @@ pub async fn google_authorize(
 ///
 /// # Errors
 /// `400` `social_provider_not_configured` if Apple has no web client id; `400` if
-/// `client_id` is not a registered client or `redirect_uri` is not one of its URIs.
+/// `client_id` is not a registered client or `redirect_uri` is not one of its URIs. A request
+/// `/authorize` would refuse (a scope the client lacks, no PKCE for a public client) goes back
+/// to the app with the OAuth error.
 #[utoipa::path(
     get,
     path = "/social/apple/authorize",
@@ -825,7 +929,7 @@ pub async fn google_authorize(
     operation_id = "apple_authorize",
     params(SocialAuthorizeQuery),
     responses(
-        (status = 307, description = "Redirect to Apple"),
+        (status = 307, description = "Redirect to Apple, or back to the app with an OAuth error (`invalid_scope`, `invalid_request`) when the request would not pass `/authorize`"),
         (status = 400, description = "`social_provider_not_configured`, an unknown client or a redirect_uri the client has not registered", body = crate::openapi::ErrorBody),
         (status = 429, description = "Too many requests", body = crate::openapi::ErrorBody)
     )
@@ -869,6 +973,30 @@ async fn social_authorize(
         "redirect_uri": q.redirect_uri,
         "client_id": q.client_id,
     });
+    if !is_link {
+        // A sign-in that ends in a code for the app is held to what `/authorize` holds its own
+        // requests to, here at the start and again at the callback; a refusal goes back to the
+        // app, whose redirect URI is registered by now.
+        let mut request = app_request(&q);
+        if let Some(refusal) = check_app_request(state, &mut request).await? {
+            return Ok(refusal);
+        }
+        for (key, value) in [
+            ("scope", Some(&request.scope)),
+            ("state", request.state.as_ref()),
+            ("code_challenge", request.code_challenge.as_ref()),
+            (
+                "code_challenge_method",
+                request.code_challenge_method.as_ref(),
+            ),
+            ("nonce", request.nonce.as_ref()),
+            ("prompt", request.prompt.as_ref()),
+        ] {
+            if let Some(v) = value {
+                oauth_params[key] = serde_json::json!(v);
+            }
+        }
+    }
 
     if is_link {
         let token = headers
@@ -1169,7 +1297,36 @@ async fn social_callback(
 
     // Issue a one-time auth code + redirect back to the client (no tokens in
     // the URL — the client exchanges the code via POST /token, like SSO).
-    complete_social_web_login(state, &user, &redirect_uri, &client_id, headers, None).await
+    let request = request_from_state(&login_state.oauth_params, &client_id, &redirect_uri);
+    complete_social_web_login(state, &user, &request, headers).await
+}
+
+/// The app's request, as the authorize step parked it in the state row. A row from before the
+/// parameters were kept has none of them, which is the bare request: it passes the same checks.
+fn request_from_state(
+    params: &serde_json::Value,
+    client_id: &str,
+    redirect_uri: &str,
+) -> AuthorizeRequest {
+    let get = |key: &str| {
+        params
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .filter(|v| !v.is_empty())
+    };
+    AuthorizeRequest {
+        response_type: "code".to_string(),
+        client_id: client_id.to_string(),
+        redirect_uri: redirect_uri.to_string(),
+        scope: get("scope").unwrap_or_default(),
+        state: get("state"),
+        code_challenge: get("code_challenge"),
+        code_challenge_method: get("code_challenge_method"),
+        nonce: get("nonce"),
+        prompt: get("prompt"),
+        ..Default::default()
+    }
 }
 
 /// Link provider identity to `user_id` using the same rules as `POST /social/link`.
@@ -1237,17 +1394,25 @@ async fn complete_web_social_link(
 /// The scopes of a code minted by a browser social sign-in.
 const SOCIAL_WEB_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
 
-/// Issue a one-time authorization code for `user` and redirect the browser back to the
-/// calling app. `downstream_state` is the app's own `state`, echoed back when it sent one.
+/// Finish a browser sign-in through Google, Apple or an upstream provider: `user` is verified
+/// and `request` is what the app asked for (its `state` is echoed back when it sent one).
 /// `headers` are the callback request's, for the adaptive rules (the client address).
+///
+/// The app gets a code only through the checks `GET /authorize` applies to its own requests, the
+/// very same functions: the scope allowlist, PKCE, the unsupported `prompt` values
+/// (`authorize::request_refusal`), the terms, and consent (`authorize::consent_satisfied`). A
+/// third-party client whose scopes the person has not granted yet gets no code here: the browser
+/// goes to the hosted sign-in page with the request, whose consent step runs after the person
+/// signs in, exactly as `/authorize` does for a signed-out browser. The code carries the
+/// request's PKCE challenge and nonce.
 pub(crate) async fn complete_social_web_login(
     state: &AppState,
     user: &User,
-    redirect_uri: &str,
-    client_id: &str,
+    request: &AuthorizeRequest,
     headers: &HeaderMap,
-    downstream_state: Option<&str>,
 ) -> Result<Response, ApiError> {
+    let redirect_uri = request.redirect_uri.as_str();
+    let downstream_state = request.state.as_deref();
     let sep = if redirect_uri.contains('?') { '&' } else { '?' };
 
     // A suspended, deleted or merged account gets no code. The browser goes back with the OIDC
@@ -1316,53 +1481,46 @@ pub(crate) async fn complete_social_web_login(
         return Ok(Redirect::to(&url).into_response());
     }
 
+    // What `/authorize` checks before it issues anything; the state row may be older than the
+    // checks at the authorize step.
+    let mut request = request.clone();
+    if let Some(refusal) = check_app_request(state, &mut request).await? {
+        tracing::info!(user_id = %user.id, "Social web login refused by the authorize checks");
+        return Ok(refusal);
+    }
+    let client = state
+        .storage
+        .clients()
+        .get(&request.client_id)
+        .await?
+        .ok_or_else(|| ApiError::from_code(ErrorCode::InvalidClient, "Unknown client"))?;
+    let scopes: Vec<String> = request
+        .scope
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let force_consent = request.prompt.as_deref() == Some("consent");
+    if !super::authorize::consent_satisfied(state, user.id, &client, &scopes, force_consent).await {
+        tracing::info!(user_id = %user.id, "Social web login needs consent; sent to the hosted page");
+        return Ok(Redirect::to(&super::authorize::login_url(&request, false)).into_response());
+    }
+
     // The terms come before a code. This callback has no JSON channel, so a person who owes them
     // goes to the hosted sign-in page with the request, where the page's terms step runs.
-    match super::consents::require_terms_accepted(state, user.id, client_id).await {
+    match super::consents::require_terms_accepted(state, user.id, &request.client_id).await {
         Ok(()) => {}
         Err(e) if e.error_code() == ErrorCode::TermsRequired => {
-            let request = super::authorize::AuthorizeRequest {
-                client_id: client_id.to_string(),
-                redirect_uri: redirect_uri.to_string(),
-                scope: SOCIAL_WEB_SCOPES.join(" "),
-                response_type: "code".to_string(),
-                state: downstream_state.map(str::to_string),
-                ..Default::default()
-            };
             tracing::info!(user_id = %user.id, "Social web login owes the terms; sent to the hosted page");
             return Ok(Redirect::to(&super::authorize::login_url(&request, false)).into_response());
         }
         Err(e) => return Err(e),
     }
 
-    let code = generate_token();
-    let now = Utc::now();
-    let auth_code = lullaby_common::AuthorizationCode {
-        code: code.clone(),
-        client_id: client_id.to_string(),
-        user_id: user.id,
-        redirect_uri: redirect_uri.to_string(),
-        scopes: SOCIAL_WEB_SCOPES.iter().map(|s| s.to_string()).collect(),
-        code_challenge: None,
-        code_challenge_method: None,
-        nonce: None,
-        created_at: now,
-        expires_at: now + Duration::seconds(120),
-        used: false,
-        // Minted straight from the provider callback, with no session: no assurance recorded,
-        // as the social sign-in's own tokens record none.
-        amr: Vec::new(),
-        acr: None,
-        auth_time: None,
-        sso_org_id: None,
-    };
-    state.storage.codes().create(&auth_code).await?;
-
-    let mut url = format!("{}{}code={}", redirect_uri, sep, code);
-    if let Some(s) = downstream_state {
-        url.push_str("&state=");
-        url.push_str(&urlencoding::encode(s));
-    }
+    // Minted straight from the provider callback, with no session: no assurance recorded, as
+    // the social sign-in's own tokens record none.
+    let response = super::authorize::generate_auth_code(state, user.id, None, &request)
+        .await?
+        .into_response();
     tracing::info!(
         user_id = %user.id,
         adaptive_reason = owes.adaptive.map(super::adaptive_mfa::AdaptiveReason::as_str),
@@ -1374,7 +1532,7 @@ pub(crate) async fn complete_social_web_login(
         super::adaptive_mfa::raise_unchallenged(state, user.id, reason, true).await;
     }
     // 303 See Other so a form_post (Apple) becomes a GET on the BFF callback.
-    Ok(Redirect::to(&url).into_response())
+    Ok(response)
 }
 
 /// Build Apple's `client_secret` — an ES256 JWT signed with the `.p8` key.

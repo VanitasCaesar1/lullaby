@@ -6890,7 +6890,7 @@
           "Social sign-in"
         ],
         "summary": "GET /social/apple/authorize — redirect the browser to Apple.",
-        "description": "# Errors\n`400` `social_provider_not_configured` if Apple has no web client id; `400` if\n`client_id` is not a registered client or `redirect_uri` is not one of its URIs.",
+        "description": "# Errors\n`400` `social_provider_not_configured` if Apple has no web client id; `400` if\n`client_id` is not a registered client or `redirect_uri` is not one of its URIs. A request\n`/authorize` would refuse (a scope the client lacks, no PKCE for a public client) goes back\nto the app with the OAuth error.",
         "operationId": "apple_authorize",
         "parameters": [
           {
@@ -6919,11 +6919,65 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "The scopes the app asks for, as for `/authorize`. Default: `openid profile email\noffline_access`, limited to the scopes the client is registered for.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "The app's own `state`, echoed back on the final redirect.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "PKCE challenge, as for `/authorize`. Required for a public client.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "`S256`, the only method.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "description": "The OpenID Connect `nonce` the app wants in the ID token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "As for `/authorize`: `consent` asks for consent again; `none` and `select_account` are\nrefused.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "307": {
-            "description": "Redirect to Apple"
+            "description": "Redirect to Apple, or back to the app with an OAuth error (`invalid_scope`, `invalid_request`) when the request would not pass `/authorize`"
           },
           "400": {
             "description": "`social_provider_not_configured`, an unknown client or a redirect_uri the client has not registered",
@@ -7009,7 +7063,7 @@
           "Social sign-in"
         ],
         "summary": "GET /social/google/authorize — redirect the browser to Google.",
-        "description": "# Errors\n`400` `social_provider_not_configured` if Google has no web client id; `400` if\n`client_id` is not a registered client or `redirect_uri` is not one of its URIs.",
+        "description": "# Errors\n`400` `social_provider_not_configured` if Google has no web client id; `400` if\n`client_id` is not a registered client or `redirect_uri` is not one of its URIs. A request\n`/authorize` would refuse (a scope the client lacks, no PKCE for a public client) goes back\nto the app with the OAuth error.",
         "operationId": "google_authorize",
         "parameters": [
           {
@@ -7038,11 +7092,65 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "The scopes the app asks for, as for `/authorize`. Default: `openid profile email\noffline_access`, limited to the scopes the client is registered for.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "The app's own `state`, echoed back on the final redirect.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "PKCE challenge, as for `/authorize`. Required for a public client.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "`S256`, the only method.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "description": "The OpenID Connect `nonce` the app wants in the ID token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "As for `/authorize`: `consent` asks for consent again; `none` and `select_account` are\nrefused.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "307": {
-            "description": "Redirect to Google"
+            "description": "Redirect to Google, or back to the app with an OAuth error (`invalid_scope`, `invalid_request`) when the request would not pass `/authorize`"
           },
           "400": {
             "description": "`social_provider_not_configured`, an unknown client or a redirect_uri the client has not registered",

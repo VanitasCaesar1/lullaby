@@ -23,6 +23,24 @@ method that is off is refused by its routes too (`403 method_disabled`), not onl
 Sign-up has its own settings (`sign_up`): which identifiers may create an account, whether a password is asked for,
 whether the identifier must be verified first, and which apps must show the terms before continuing.
 
+## Social and upstream sign-in for an app in the browser
+
+An app starts `GET /social/google/authorize`, `/social/apple/authorize` or `/upstream/:provider/authorize` with
+`client_id` and `redirect_uri` (registered for the client, exactly) and, like `/authorize`, `scope`, `state`,
+`code_challenge`, `code_challenge_method`, `nonce` and `prompt`. The code that comes back goes through the checks
+`GET /authorize` applies, the same functions, at the start and again at the callback:
+
+- A scope the client is not registered for is `invalid_scope`; a public client without `code_challenge` is
+  `invalid_request` (PKCE), and so is any method but `S256`. `prompt=none` and `prompt=select_account` are refused.
+  These go back to the app's `redirect_uri` with the OAuth `error`, and `state`, before the person reaches the
+  provider. Without `scope` the app asks for `openid profile email offline_access`, limited to what the client is
+  registered for.
+- A first-party client gets its code as soon as the provider has verified the person.
+- A third-party client gets a code only for scopes the person has already granted it. Otherwise the browser is sent to
+  the hosted sign-in page with the request, where the person signs in with a method that page offers and answers the
+  consent screen; the next social sign-in then completes without asking. `prompt=consent` asks again.
+- The code carries the app's `code_challenge` and `nonce`, so the `id_token` from `POST /token` has the nonce.
+
 ## What the identifier step offers
 
 - **"Sign in with SSO"** shows only where it leads somewhere: by default (`show_sso_button` unset, "Automatic" in the
