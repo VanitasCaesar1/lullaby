@@ -25,7 +25,7 @@ RUN if [ "$RUN_CHECKS" = "1" ]; then npm run typecheck && npm test && npm run ch
 RUN npm run build
 
 # ── Stage 2: Build Rust binary ──────────────────────────────────────────────
-FROM rust:1.95-bookworm AS rust-builder
+FROM rust:1.99-bookworm AS rust-builder
 
 WORKDIR /app
 
