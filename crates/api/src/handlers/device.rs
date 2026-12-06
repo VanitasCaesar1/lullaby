@@ -695,7 +695,7 @@ async fn extract_user_from_headers(
     };
 
     let claims = state
-        .verify_bearer(token)
+        .verify_own_bearer(token)
         .await
         .map_err(|_| unauthorized())?;
     // The token must name a live session of the user (a `sid`), and that session must not be

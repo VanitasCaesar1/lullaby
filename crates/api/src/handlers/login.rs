@@ -1500,6 +1500,7 @@ async fn issue_tokens_with_app(
     // carry the exact persisted sid used by recent-auth checks.
     let session_id = Uuid::new_v4();
 
+    let audience = state.sign_in_audience(client_id).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_rbac_for_session_and_assurance(
@@ -1513,7 +1514,7 @@ async fn issue_tokens_with_app(
                 None
             },
             lullaby_claims,
-            client_id,
+            audience.as_deref(),
             session_id,
             assurance.acr.as_deref(),
             &assurance.amr,

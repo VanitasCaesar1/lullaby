@@ -39,6 +39,8 @@ mod middleware;
 mod openapi;
 #[cfg(all(test, feature = "openfga"))]
 mod openfga_test_server;
+#[cfg(test)]
+mod own_token_tests;
 mod owner_grant;
 mod protection;
 mod ratelimit;
@@ -158,6 +160,46 @@ impl AppState {
             return Err(lullaby_common::Error::InvalidToken);
         }
         Ok(claims)
+    }
+
+    /// [`verify_bearer`](Self::verify_bearer) for a route that is Lullaby's own: the account
+    /// routes, `POST /authorize` with a bearer, consent, device approval and the web-session
+    /// exchange. It also refuses an *app token*, so only an own token passes.
+    ///
+    /// An own token is addressed to the issuer, or to a client that is first-party now (the client
+    /// is read at verification, so un-flagging a client turns its tokens into app tokens at once).
+    /// Every other token was minted for an app through the OAuth endpoints and opens `/userinfo`,
+    /// introspection, revocation and token exchange only.
+    ///
+    /// - `Err(InvalidToken)`: an app token, or as [`verify_bearer`](Self::verify_bearer).
+    /// - `Err(Storage)`: the client or the record could not be read; callers refuse the request.
+    pub async fn verify_own_bearer(
+        &self,
+        token: &str,
+    ) -> lullaby_common::Result<lullaby_core::Claims> {
+        let claims = self.verify_bearer(token).await?;
+        match claims.aud.as_deref() {
+            Some([one]) if *one == self.config.jwt.issuer => Ok(claims),
+            Some([one]) => match self.storage.clients().get(one).await? {
+                Some(client) if client.first_party => Ok(claims),
+                _ => Err(lullaby_common::Error::InvalidToken),
+            },
+            _ => Err(lullaby_common::Error::InvalidToken),
+        }
+    }
+
+    /// The audience of an access token that a direct sign-in or account endpoint mints for
+    /// `client_id`: the client's id when it exists and is first-party, otherwise `None` (the
+    /// issuer). A token for a third-party client's sign-in is therefore an own token, which the
+    /// hosted pages use on Lullaby's own routes; only the OAuth endpoints mint an app token.
+    /// A storage error reads as "not first-party" and gives the issuer: the person has just
+    /// signed in, and the token never names an app that was not looked up.
+    pub(crate) async fn sign_in_audience(&self, client_id: Option<&str>) -> Option<String> {
+        let id = client_id?;
+        match self.storage.clients().get(id).await {
+            Ok(Some(client)) if client.first_party => Some(id.to_string()),
+            _ => None,
+        }
     }
 
     /// Verify a bearer access token's signature and claims only, with no revocation check. Only

@@ -19,6 +19,11 @@ use super::login::{extract_ip, extract_ua};
 pub struct AddCredentialRequest {
     pub credential_type: String,
     pub identifier: String,
+    /// Proof that the caller is the account holder: a new sign-in method is an account-takeover
+    /// step, so it needs the current password, or for a passwordless account a code from
+    /// `POST /account/reauth/otp` (`reauth::require_reauth`, as for an email change).
+    #[serde(flatten)]
+    pub proof: super::reauth::ReauthProof,
 }
 
 #[derive(Serialize)]
@@ -88,6 +93,16 @@ pub async fn add_credential(
             "Only phone and email credentials can be added",
         ));
     }
+
+    // Prove the caller is the account holder before anything is checked or created.
+    let holder = state
+        .storage
+        .users()
+        .get(user_id)
+        .await
+        .map_err(ApiError::internal_from)?
+        .ok_or_else(|| ApiError::from_code(ErrorCode::UserNotFound, "User not found"))?;
+    super::reauth::require_reauth(&state, &holder, &req.proof).await?;
 
     let normalized = normalize_identifier(cred_type, &req.identifier);
 

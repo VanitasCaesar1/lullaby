@@ -625,6 +625,7 @@ pub(super) async fn complete_email_login(
     .await;
 
     let session_id = uuid::Uuid::new_v4();
+    let audience = state.sign_in_audience(client_id).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_session(
@@ -634,7 +635,7 @@ pub(super) async fn complete_email_login(
             user.phone.as_deref(),
             Some(true), // email verified via OTP
             lullaby_claims,
-            client_id,
+            audience.as_deref(),
             session_id,
         )
         .map_err(|e| {

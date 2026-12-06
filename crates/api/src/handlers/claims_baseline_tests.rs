@@ -112,7 +112,8 @@ async fn no_template_claims_unchanged() {
         .unwrap();
 
     let expected = json!({
-        "aud": [client_id],
+        // A direct sign-in for a third-party client is addressed to the issuer.
+        "aud": [state.config.jwt.issuer],
         "email": user.email,
         "email_verified": true,
         "iss": state.config.jwt.issuer,
@@ -138,7 +139,8 @@ async fn no_template_claims_unchanged() {
     assert!(signed_in["lullaby"].get("custom").is_none());
     assert!(signed_in["lullaby"].get("custom_truncated").is_none());
 
-    // A refresh mints the same claims for the same session.
+    // A refresh mints the same claims for the same session, addressed to the session's client:
+    // `/refresh` never turns a third-party client's session into an own token.
     let res = request_json(
         &app,
         Method::POST,
@@ -153,9 +155,11 @@ async fn no_template_claims_unchanged() {
         String::from_utf8_lossy(&res.body)
     );
     let refreshed: Value = res.json();
+    let mut expected_refreshed = expected.clone();
+    expected_refreshed["aud"] = json!([client_id]);
     assert_eq!(
         masked(payload(refreshed["access_token"].as_str().unwrap())),
-        expected
+        expected_refreshed
     );
 
     let _ = state.storage.clients().delete(&client_id).await;

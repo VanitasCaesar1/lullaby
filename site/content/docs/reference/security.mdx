@@ -49,6 +49,25 @@ Always use PKCE, even for confidential clients:
 | Refresh token | 7-30 days |
 | ID token | 1 hour |
 
+## Access Token Audience
+
+An access token's `aud` names who it is for, and Lullaby's own routes accept only tokens addressed to Lullaby.
+
+- A token from the OAuth endpoints (`/oauth/token`, `/token`: the code exchange, a refresh, the device grant, token
+  exchange), or from `/refresh` for a session a third-party client holds, has `aud = [<client_id>]`. It is an **app token**: it opens `/userinfo` and is accepted by introspection,
+  revocation and token exchange. It is refused with `401 invalid_access_token` on Lullaby's own account routes
+  (`/profile`, `/credentials`, sessions, `POST /authorize` and consent with a bearer, device approval, and the other
+  routes that act for the signed-in account).
+- A token from a direct sign-in endpoint (`/login`, one-time codes, passkeys, social and single sign-on sign-in) is an
+  **own token**: the hosted pages use it on those routes. Its `aud` is the issuer, or the client's id
+  when the client is first-party. `/refresh` addresses the new token to the session's client, so a third-party
+  client that calls the direct sign-in endpoints itself gets app tokens from its first refresh on.
+- A client's token is an own token while the client is first-party, and the check reads the client on every request:
+  clearing `first_party` turns its existing tokens into app tokens at once.
+- Adding a sign-in method (`POST /credentials`) also needs proof of the current sign-in in the body: `password`, or
+  `request_id` and `otp` from a code sent to a method the account already has. A token alone, even an own token,
+  can't add an email or phone that would later sign the account in.
+
 ## Refresh Token Rotation
 
 Lullaby rotates refresh tokens on each use unless the client turns it off

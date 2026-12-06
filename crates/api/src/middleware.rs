@@ -302,7 +302,7 @@ pub async fn auth_middleware(
         _ => return Err(invalid_access_token()),
     };
 
-    let claims = match state.verify_bearer(token).await {
+    let claims = match state.verify_own_bearer(token).await {
         Ok(claims) => claims,
         Err(lullaby_common::Error::Storage(e)) => {
             tracing::error!(error = %e, "Access token revocation lookup failed");

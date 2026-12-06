@@ -264,6 +264,7 @@ async fn consume(
         .client(session.client_id.as_deref()),
     )
     .await;
+    let audience = state.sign_in_audience(session.client_id.as_deref()).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_rbac_for_session_and_assurance(
@@ -273,7 +274,7 @@ async fn consume(
             user.phone.as_deref(),
             user.phone.as_ref().map(|_| user.phone_verified),
             claims,
-            session.client_id.as_deref(),
+            audience.as_deref(),
             session.id,
             session.assurance.acr.as_deref(),
             &session.assurance.amr,

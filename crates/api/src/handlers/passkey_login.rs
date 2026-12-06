@@ -699,6 +699,7 @@ async fn complete_login(
 
     let (access_token, expires_in) = {
         let methods = lullaby_common::amr::passkey_methods(user_verified);
+        let audience = state.sign_in_audience(client_id).await;
         let access_token = state
             .jwt_service
             .create_access_token_with_rbac_for_session(
@@ -708,7 +709,7 @@ async fn complete_login(
                 phone_ref,
                 Some(user.phone_verified),
                 lullaby_claims,
-                client_id,
+                audience.as_deref(),
                 user_verified.then_some(&methods[..]),
                 session.id,
             )
