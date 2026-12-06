@@ -379,7 +379,7 @@ pub async fn create_web_session(
         .filter(|t| !t.is_empty() && t.len() <= MAX_TOKEN_LEN)
         .ok_or_else(invalid_session)?;
     let claims = state
-        .verify_bearer(access_token)
+        .verify_own_bearer(access_token)
         .await
         .ok()
         .filter(|c| c.act.is_none() && c.impersonator_id.is_none())

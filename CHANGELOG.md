@@ -35,6 +35,12 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 - The hosted pages read the code and show text from their own catalogue (English and Hindi), with waits written in
   the page's language. `@lullaby/auth-client` 0.5.0 recognises the new bare 401 as a token refusal and still accepts
   the old one until 0.6.0.
+- An app's access token no longer opens Lullaby's own account routes (`/profile`, `/credentials`, `POST /authorize`
+  and `/authorize/consent` with a bearer, device approval, sessions, and the other routes that act for the signed-in
+  account): they answer `401 invalid_access_token`. Only `/userinfo`, introspection, revocation and token exchange
+  accept it. The tokens that the direct sign-in endpoints return (`/login`, one-time codes, passkeys, social and
+  single sign-on sign-in) are addressed to the issuer, unless the client is first-party, and keep working on those
+  routes. A token from the OAuth endpoints, or from `/refresh` for a session an app holds, is addressed to the app.
 
 ### Behaviour
 

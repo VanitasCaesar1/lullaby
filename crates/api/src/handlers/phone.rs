@@ -492,6 +492,7 @@ pub async fn verify_otp(
     .await;
 
     let session_id = uuid::Uuid::new_v4();
+    let audience = state.sign_in_audience(req.client_id.as_deref()).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_session(
@@ -501,7 +502,7 @@ pub async fn verify_otp(
             Some(&req.phone),
             Some(true), // phone verified via OTP
             lullaby_claims,
-            req.client_id.as_deref(),
+            audience.as_deref(),
             session_id,
         )
         .map_err(|e| {
@@ -882,6 +883,7 @@ pub async fn login_phone_password(
     .await;
 
     let session_id = uuid::Uuid::new_v4();
+    let audience = state.sign_in_audience(req.client_id.as_deref()).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_session(
@@ -891,7 +893,7 @@ pub async fn login_phone_password(
             Some(&req.phone),
             Some(true), // phone verified (user has password set for this phone)
             lullaby_claims,
-            req.client_id.as_deref(),
+            audience.as_deref(),
             session_id,
         )
         .map_err(|e| {

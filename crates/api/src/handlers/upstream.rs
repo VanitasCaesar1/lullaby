@@ -291,7 +291,7 @@ async fn session_user_from_bearer(state: &AppState, headers: &HeaderMap) -> Resu
             )
         })?;
     let claims = state
-        .verify_bearer(token)
+        .verify_own_bearer(token)
         .await
         .map_err(|_| ApiError::from_code(ErrorCode::InvalidAccessToken, "Invalid access token"))?;
     // A session signed in through an organization's IdP cannot link a provider.

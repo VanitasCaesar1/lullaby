@@ -509,7 +509,7 @@ async fn authorize_with_token(
 
     // Validate the access token
     let claims = state
-        .verify_bearer(token)
+        .verify_own_bearer(token)
         .await
         .map_err(|_| authorize_error(ErrorCode::InvalidAccessToken, "Invalid or expired token"))?;
 

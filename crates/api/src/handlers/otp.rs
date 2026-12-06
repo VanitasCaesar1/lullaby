@@ -330,6 +330,7 @@ pub(super) async fn sign_in_proven(
     .await;
 
     let session_id = uuid::Uuid::new_v4();
+    let audience = state.sign_in_audience(req.client_id.as_deref()).await;
     let access_token = state
         .jwt_service
         .create_access_token_with_session(
@@ -339,7 +340,7 @@ pub(super) async fn sign_in_proven(
             Some(phone),
             Some(true),
             lullaby_claims,
-            req.client_id.as_deref(),
+            audience.as_deref(),
             session_id,
         )
         .map_err(|e| {
