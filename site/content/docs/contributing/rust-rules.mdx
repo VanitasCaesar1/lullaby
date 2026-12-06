@@ -11,6 +11,7 @@ These are enforced by CI where a tool can enforce them and by review where it ca
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace` against a throwaway Postgres named `lullaby_test_*`
 - `cargo audit`
+- `cargo deny check bans licenses sources` (`deny.toml`: licences, banned crates, crates.io only)
 - `cd web && npm ci && npm run build`
 
 ## Code

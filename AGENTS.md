@@ -42,6 +42,7 @@ UPDATE_CONTRACTS=1 cargo test -p lullaby-api contracts_tests   # after adding to
 UPDATE_DOCS=1 cargo test -p lullaby-api docs_tests     # after changing ErrorCode (site/content/docs/reference/errors.mdx)
 LULLABY_SMOKE_DATABASE_URL=postgres://localhost/lullaby_test_smoke scripts/smoke.sh   # end to end
 cargo audit
+cargo deny check bans licenses sources            # licences, banned crates, sources (deny.toml)
 cd web && npm ci && npm run typecheck && npm test && npm run check:design && npm run check:contracts && npm run build
 cd packages/auth-client && npm ci && npm run build && npm test
 cd web && npm run e2e                                  # the browser suite (WebKit); needs Postgres and Redis, see the testing skill

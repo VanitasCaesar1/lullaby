@@ -383,7 +383,7 @@ Every PR touching auth code must pass this checklist:
 ```bash
 cargo audit          # Known vulnerabilities
 cargo outdated       # Outdated dependencies
-cargo deny check     # License + advisory check
+cargo deny check bans licenses sources   # Licences, banned crates, sources (deny.toml)
 ```
 
 ### Approved Crypto Crates (RustCrypto Ecosystem Only)
