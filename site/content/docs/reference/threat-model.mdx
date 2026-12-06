@@ -181,8 +181,6 @@ Other redirect parameters (for example a post-sign-in `redirect`) were not trace
 These were found or confirmed in a security review in December 2026. They are open on `main` unless the text says
 they are being fixed.
 
-- **Suspended accounts.** On some sign-in paths a suspended account can still receive tokens. Routes behind the auth
-  middleware refuse them (`account_suspended`).
 - **SMS destinations.** SMS sending has budgets and an hourly ceiling, but the ceiling delays sends rather than
   refusing them, the budget check lets sends through when the cache is unavailable, and there is no country
   allow-list or premium-prefix block.
