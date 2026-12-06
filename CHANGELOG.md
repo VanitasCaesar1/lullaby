@@ -12,6 +12,10 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 
 ### Breaking
 
+- LDAP refuses a plain `ldap://` URL unless `[ldap.tls]` sets `starttls = true` (STARTTLS before the bind) or, unsafe,
+  `allow_plaintext = true`; any other URL scheme is refused too. Before, the service account's password and every
+  user's password crossed the network in clear text. Use `ldaps://`, or set one of the two keys. New keys:
+  `ldap.tls.starttls` and `ldap.tls.allow_plaintext`, both `false`.
 - Every route answers every error in one shape, `{"error": "<code>", "message": "<text>",
   "retry_after"?: <seconds>}` (`docs/designs/flows-and-contracts.md` §3). `error` is a stable code from the error-code
   list (`crates/api/src/error_code.rs`); `message` is English for logs and developers, and nothing should branch on it.
@@ -219,6 +223,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- LDAP applies its `[ldap.tls]` settings. `ca_cert_path` and `danger_accept_invalid_certs` were read but never used:
+  a private CA was ignored, so its directory could not be verified. The CA file's certificates are now trusted in
+  addition to the system roots, and a file that cannot be read or holds no certificate is refused with a clear error.
 - LDAP sign-in refuses an empty password before it asks the directory. A name with an empty password is an
   unauthenticated bind, which many directories answer with success, so anyone could sign in as any directory account.
 - The refresh grant at `POST /token` claims the refresh token in one transaction, as `/refresh` does: of concurrent

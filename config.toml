@@ -236,11 +236,11 @@ regulator_report_hours = 72  # personal-data breach to the regulator (e.g. GDPR 
 # [ldap]
 # enabled = false
 
-# LDAP server URL — use ldaps:// for TLS (strongly recommended in production)
+# LDAP server URL. ldaps:// is verified TLS. ldap:// is refused unless [ldap.tls] sets
+# starttls = true (upgrade before the bind) or, unsafe, allow_plaintext = true.
 # Examples:
-#   ldap://dc.corp.example.com:389
 #   ldaps://dc.corp.example.com:636
-#   ldap://openldap.internal:389
+#   ldap://openldap.internal:389      (needs starttls = true)
 # url = "ldaps://ldap.example.com:636"
 
 # Base DN — the root of your directory tree to search under
@@ -295,8 +295,14 @@ regulator_report_hours = 72  # personal-data breach to the regulator (e.g. GDPR 
 # [ldap.tls]
 # Set to true to skip certificate verification (development only — NEVER in production)
 # danger_accept_invalid_certs = false
-# Path to CA certificate bundle (optional — uses system roots if empty)
+# Path to a PEM file of CA certificates (optional). They are trusted in addition to the system roots.
+# An unreadable file, or one with no certificate, refuses the connection.
 # ca_cert_path = ""
+# Upgrade a plain ldap:// connection with STARTTLS before anything is sent. Ignored for ldaps://.
+# starttls = false
+# UNSAFE: allow ldap:// with no TLS, so every password crosses the network in clear text.
+# Logged as a warning at boot. Use only on a network you fully control.
+# allow_plaintext = false
 
 
 # OAuth clients registered at boot (none by default). Optional: clients can also be created in

@@ -2324,6 +2324,7 @@ dependencies = [
  "lettre",
  "lullaby-common",
  "lullaby-storage",
+ "native-tls",
  "openidconnect",
  "openssl",
  "proptest",

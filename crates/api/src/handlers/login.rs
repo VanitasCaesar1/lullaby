@@ -2336,6 +2336,8 @@ pub async fn login_ldap(
         tls: LdapTlsConfig {
             danger_accept_invalid_certs: ldap_cfg_embed.tls.danger_accept_invalid_certs,
             ca_cert_path: ldap_cfg_embed.tls.ca_cert_path.clone(),
+            starttls: ldap_cfg_embed.tls.starttls,
+            allow_plaintext: ldap_cfg_embed.tls.allow_plaintext,
         },
     };
 

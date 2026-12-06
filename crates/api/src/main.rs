@@ -388,6 +388,14 @@ async fn main() -> anyhow::Result<()> {
             tracing::warn!(%problem, "insecure configuration allowed by LULLABY_ALLOW_INSECURE");
         }
     }
+    if let Some(ldap) = config.ldap.as_ref().filter(|l| l.enabled) {
+        if ldap.tls.allow_plaintext && !ldap.tls.starttls && ldap.url.starts_with("ldap://") {
+            tracing::warn!(
+                "ldap.tls.allow_plaintext is true: the LDAP service account password and every \
+                 user's password cross the network in clear text"
+            );
+        }
+    }
     if let Err(msg) = config.validate_for_production(&host) {
         tracing::error!("{msg}");
         anyhow::bail!(msg);

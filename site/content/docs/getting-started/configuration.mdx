@@ -50,6 +50,19 @@ retention schedule, global roles and the organization role template.
 
 An invalid value refuses boot with a message naming it, rather than starting with a surprise.
 
+### LDAP transport
+
+`ldap.url` must be `ldaps://` (TLS, verified) or `ldap://`. A plain `ldap://` URL is refused unless `[ldap.tls]` says
+how it is protected, because the service account's password and every user's password would cross the network in
+clear text. The console's connection test shows the refusal.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ldap.tls.starttls` | `false` | upgrade an `ldap://` connection with STARTTLS before the bind. The certificate is verified |
+| `ldap.tls.allow_plaintext` | `false` | unsafe: allow `ldap://` with no TLS. Logged as a warning at boot |
+| `ldap.tls.ca_cert_path` | `""` | a PEM file of CA certificates, trusted in addition to the system roots. A file that cannot be read, or holds no certificate, refuses the connection |
+| `ldap.tls.danger_accept_invalid_certs` | `false` | development only: skip certificate verification |
+
 ## Environment only
 
 | Variable | Meaning |
