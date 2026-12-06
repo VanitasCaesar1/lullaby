@@ -1,0 +1,425 @@
+---
+title: "ASVS control map"
+description: "For each OWASP ASVS 5.0 Level 2 requirement, the control in Lullaby's code, the test that proves it and its status."
+---
+
+This page maps Lullaby to the [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) (ASVS) version 5.0.0, at Level 2. An auditor can use it to find, for each requirement, the control in the code and the test that proves it.
+
+Statuses describe `origin/main` as of 6 December 2026. The page is a self-assessment, not a certification. Nobody outside the project has checked it.
+
+## How to read it
+
+The requirement list is the ASVS 5.0.0 chapter files in `5.0/en/` of the [OWASP ASVS repository](https://github.com/OWASP/ASVS). There are 253 requirements at Level 1 and Level 2 (the standard has 345 in all, the rest are Level 3). The page paraphrases each requirement in a few words and keeps its number and level. Read the standard for the full text.
+
+Each row has four parts.
+
+- **Requirement:** the ASVS number, its level and a short paraphrase.
+- **Lullaby control:** the mechanism and where it lives. Paths are relative to the repository root.
+- **Test:** the test function that proves the control, or `none`. Paths are relative to `crates/api/src/`, except those starting with `auth/`, `common/` or `storage/` (relative to `crates/`) and `e2e/` (relative to `web/e2e/flows/`). Run one with `cargo test -p <crate> <function>`.
+- **Status:** one of these.
+
+| Status | Meaning |
+|---|---|
+| met | The control exists and a named test proves it. |
+| met, untested | The control exists, but no test proves it. |
+| partial | The control covers part of the requirement, or exists with a known weakness. The row says what is missing. |
+| gap | The control is missing, or a known defect defeats it. |
+| N/A | The requirement does not apply. The row says why. |
+
+A documentation requirement is met when a page covers it. It has no test, and the page is the control.
+
+A test counts only when its name says what it proves. Where a test proves the building block but not the route (for example a unit test of the check, with no test of the handler that calls it), the row says so.
+
+## Summary
+
+| Chapter | Requirements | Met | Met, untested | Partial | Gap | N/A |
+|---|---|---|---|---|---|---|
+| V1 Encoding and sanitization | 27 | 10 | 6 | 1 | 0 | 10 |
+| V2 Validation and business logic | 11 | 9 | 0 | 1 | 1 | 0 |
+| V3 Web frontend security | 19 | 8 | 4 | 5 | 0 | 2 |
+| V4 API and web service | 10 | 1 | 2 | 0 | 0 | 7 |
+| V5 File handling | 9 | 5 | 2 | 0 | 1 | 1 |
+| V6 Authentication | 35 | 18 | 6 | 8 | 3 | 0 |
+| V7 Session management | 18 | 10 | 2 | 6 | 0 | 0 |
+| V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
+| V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
+| V10 OAuth and OIDC | 29 | 19 | 3 | 5 | 0 | 2 |
+| V11 Cryptography | 14 | 4 | 2 | 6 | 1 | 1 |
+| V12 Secure communication | 9 | 0 | 0 | 7 | 0 | 2 |
+| V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
+| V14 Data protection | 9 | 3 | 1 | 5 | 0 | 0 |
+| V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
+| V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
+| V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
+| **All** | **253** | **114** | **38** | **61** | **8** | **32** |
+
+
+Of the 221 requirements that apply, 51.6 percent are met. Counting met, untested rows as well, 68.8 percent have a control in place.
+
+## Known gaps
+
+These come from the December 2026 security review. Each is a gap or a partial control in the tables below.
+
+| Area | Requirements | What is missing |
+|---|---|---|
+| Consent for social and upstream sign-in | 10.7.1 | Browser sign-in through a social or upstream provider for a third-party app does not show the consent page. |
+| Suspended accounts | 7.4.2 | A suspended account can get tokens on some sign-in paths. Refresh, the code paths and the password path refuse it; the review found paths that do not. |
+| LDAP TLS settings | 12.3.1, 12.3.2 | The TLS settings configured for LDAP are not applied to the connection. |
+| Default password policy | 6.2.5, 6.2.9 | The default policy requires an uppercase letter, a lowercase letter and a digit, and it counts bytes, not characters, against the length limits. |
+| Audit chain | 16.4.2 | Each audit row hashes the one before it with plain SHA-256 and no key, so someone who can write the database can recompute the chain. |
+
+## Other findings from this mapping
+
+Writing this page turned up more weak points. They are in the tables with the rest.
+
+- 6.5.2: backup codes are stored as an unsalted SHA-256 of an 8-character code.
+- 3.4.2: with no origin configured, CORS answers `*` (without credentials). A public bind refuses that at boot.
+- 10.4.10: the revocation endpoints take the token alone, without client authentication.
+- 10.4.2: reuse of an authorization code is refused, but tokens already issued from it stay valid.
+- 11.2.3: RS256 token signing keys are RSA-2048.
+- 13.4.5: `/health/detailed` and `/version` answer without authentication.
+- 15.2.2: no request body limit or request timeout is set beyond Axum's defaults.
+- 15.1.1, 15.1.2, 11.1.2: no dependency remediation policy, SBOM or cryptographic inventory.
+- 6.1.2 and 6.2.11: no list of context-specific words.
+- Several rows are `met, untested` because the handler has no test of its own: the HTTP security headers other than the CSP, the authorization code lifetime, and the breached-password check at registration and change.
+
+## V1 Encoding and sanitization
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **1.1.1** (L2) Decode input to canonical form once | Axum `Query`, `Form` and `Json` extractors decode once; no handler decodes a second time (not audited line by line) | none | met, untested |
+| **1.1.2** (L2) Output encoding is the last step before the interpreter | `crates/common/src/html.rs` `escape` for emails and server-written HTML; `serde_json` for JSON; React escapes in `web/` | `common/src/html.rs::escape_replaces_the_five_characters_and_nothing_else` | met |
+| **1.2.1** (L1) Output encoding fits the HTML, HTTP or XML context | `escape` and `safe_url` in `crates/common/src/html.rs`; `script_json` in `crates/api/src/brand_page.rs` for JSON inside a page | `brand_page.rs::hostile_names_cannot_break_out_of_the_head`<br />`common/src/html.rs::a_safe_url_is_escaped_for_an_attribute` | met |
+| **1.2.2** (L1) URLs built from untrusted data are encoded | `urlencoding::encode` on `state` and the authorize parameters in `crates/api/src/handlers/authorize.rs`; the authorization code is random and added unencoded | none | met, untested |
+| **1.2.3** (L1) JavaScript and JSON built dynamically are encoded | The server writes no JavaScript from input; page data goes through `script_json` (`<`, `>`, `&` escaped) in `crates/api/src/brand_page.rs` | `brand_page.rs::hostile_names_cannot_break_out_of_the_head` | met |
+| **1.2.4** (L1) Database queries are parameterized | `sqlx` with bound parameters throughout `crates/storage/src`; the few `format!` queries splice compile-time constants (`erasure.rs`, `incidents.rs`, `log_streams.rs`); SCIM filters become equalities in `crates/api/src/scim/filter_sql.rs` | `scim/filter_sql.rs::nothing_else_is_answered` | met |
+| **1.2.5** (L1) OS command injection is prevented | No `Command::new` in non-test code (`git grep`); only tests start `redis-server` and OpenFGA | none | met, untested |
+| **1.2.6** (L2) LDAP injection is prevented | `escape_ldap_filter` in `crates/auth/src/ldap.rs` escapes `\`, `*`, `(`, `)` and NUL in the login and the DN used in filters | none | met, untested |
+| **1.2.7** (L2) XPath injection is prevented | N/A: the service builds no XPath queries | none | N/A |
+| **1.2.8** (L2) LaTeX processors are configured safely | N/A: no LaTeX | none | N/A |
+| **1.2.9** (L2) Regex special characters in input are escaped | N/A: no user input is compiled into a regular expression (`git grep "Regex::new("` finds none outside tests) | none | N/A |
+| **1.3.1** (L1) Untrusted HTML from rich editors is sanitized | N/A: no rich-text input; free text is stripped of tags by `crates/api/src/sanitize.rs` | `sanitize.rs::strips_html_tags` | N/A |
+| **1.3.2** (L1) No `eval` or dynamic code execution | Rust server; no script engine linked; `web/` has no `eval` use found | none | met, untested |
+| **1.3.3** (L2) Data for dangerous contexts is sanitized first | Brand CSS checked by `check_css` (`crates/common/src/branding/css.rs`); addresses checked by `is_safe_url`; display URIs checked at client registration | `branding_routes_tests.rs::bad_values_are_refused_field_by_field`<br />`handlers/client_url_tests.rs::registration_refuses_an_unsafe_display_uri_as_invalid_client_metadata` | met |
+| **1.3.4** (L2) User-supplied SVG is validated to safe elements | `crates/api/src/brand_assets.rs` parses the SVG and refuses scripts, handlers, foreign content, external references and DTDs; served with a sandboxing CSP | `brand_assets.rs::script_and_external_references_are_refused` | met |
+| **1.3.5** (L2) Scriptable template, Markdown and CSS input is sanitized | Custom CSS limited to named parts and checked on save (`contracts/css.txt`, `check_css`) | `branding_routes_tests.rs::the_contrast_gate_scales_and_css_contract_hold_on_save` | met |
+| **1.3.6** (L2) Server-side requests are protected against SSRF | `crates/auth/src/net_guard.rs`: https only, forbidden address list, resolver that drops private answers, no redirects, no proxy; SAML metadata fetch and upstream OIDC discovery apply the same rules | `auth/src/net_guard.rs::resolver_dropping_private_results_fails_delivery`<br />`auth/src/net_guard.rs::redirect_not_followed`<br />`auth/src/upstream_oidc.rs::an_untrusted_issuer_is_never_reached_on_a_private_address` | met |
+| **1.3.7** (L2) Templates are not built from untrusted input | Email text is fixed per locale (`crates/common/src/email_i18n.rs`); claim templates are written by administrators | none | met, untested |
+| **1.3.8** (L2) JNDI queries are sanitized | N/A: not a Java application | none | N/A |
+| **1.3.9** (L2) Content sent to memcache is sanitized | N/A: no memcache; Redis keys are built from fixed prefixes and hashed values | none | N/A |
+| **1.3.10** (L2) Format strings are sanitized | N/A: Rust `format!` takes literal format strings only | none | N/A |
+| **1.3.11** (L2) Input to mail systems is protected from SMTP and IMAP injection | `crates/auth/src/email.rs` builds mail with `lettre`'s builder; header text is stripped of line breaks (`header_text` in `html.rs`) | `auth/src/email.rs::no_value_adds_a_header_or_markup_to_an_smtp_mail`<br />`common/src/html.rs::header_text_has_no_line_breaks` | met |
+| **1.4.1** (L2) Memory-safe string and buffer handling | N/A: Rust; no `unsafe` in non-test code (`git grep "unsafe "`) | none | N/A |
+| **1.4.2** (L2) Integer overflow is prevented | N/A: Rust checks overflow in debug builds and the code uses checked or saturating arithmetic where input sizes matter | none | N/A |
+| **1.4.3** (L2) Memory and resources are released | N/A: Rust ownership; no manual allocation | none | N/A |
+| **1.5.1** (L1) XML parsers refuse unsafe features such as external entities | The SLO, encrypted-assertion and SVG paths refuse a `DOCTYPE` (`saml_slo.rs`, `saml_encryption.rs`, `brand_assets.rs`); the sign-in response is parsed by `samael` and its entity handling is not configured or tested here | `auth/src/saml_slo_tests.rs::entities_and_doctype_in_the_xml_are_refused` | partial |
+| **1.5.2** (L2) Deserialization of untrusted data is restricted | `serde` into typed structs; 41 `deny_unknown_fields` uses; no native object deserialization | `security_flow_tests.rs::empty_and_malformed_bodies_are_refused_as_input` | met |
+
+## V2 Validation and business logic
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **2.1.1** (L1) Input validation rules are documented | The OpenAPI document (`/openapi.json`, `crates/api/src/openapi.rs`) and `site/content/docs/api/` describe fields; not every rule is written down | none | partial |
+| **2.1.2** (L2) Cross-field consistency rules are documented | Rules such as client type against redirect URI live in code and tests only; no page lists them | none | gap |
+| **2.1.3** (L2) Business logic limits are documented | `site/content/docs/operations/rate-limiting.mdx`, `operations/protection.mdx`, per-client session cap in `clients/custom-clients.mdx` | none | met |
+| **2.2.1** (L1) Input is validated against business expectations | Per-handler validators: `check_metadata`, `checked_redirect_uris`, password policy, `sanitize::clean` | `security_flow_tests.rs::empty_and_malformed_bodies_are_refused_as_input`<br />`security_flow_tests.rs::registration_answers_alike_for_a_taken_address_and_refuses_bad_input` | met |
+| **2.2.2** (L1) Validation is enforced in a trusted service layer | All checks run in the Rust server; the React app is treated as untrusted | `security_flow_tests.rs::empty_and_malformed_bodies_are_refused_as_input` | met |
+| **2.2.3** (L2) Related data items are consistent | Client type, PKCE and redirect URI rules checked together at registration and authorize | `handlers/redirect_uri_tests.rs::registration_accepts_native_redirects_and_marks_the_client_native` | met |
+| **2.3.1** (L1) Flow steps run in the expected order | Password and second factor are separate challenges; first-password, step-up and recovery steps need proofs bound to the user and purpose | `handlers/sign_in_breach_tests.rs::password_alone_cannot_obtain_a_breach_change_token`<br />`handlers/lockout_tests.rs::a_starting_password_step_is_not_a_completed_sign_in` | met |
+| **2.3.2** (L2) Business logic limits are enforced | Rate tiers in `crates/api/src/ratelimit.rs`; per-client session cap; setup-link, webhook-replay and SCIM budgets | `security_flow_tests.rs::login_and_register_are_limited_per_address_with_retry_after`<br />`handlers/org_webhooks_tests.rs::tests_and_replays_have_an_hourly_budget` | met |
+| **2.3.3** (L2) Business operations are atomic | Single transaction and row lock in `SessionStore::rotate_refresh`; `*_in(&mut tx)` storage methods for multi-step writes | `storage/tests/refresh_rotation.rs::concurrent_presentations_rotate_exactly_once` | met |
+| **2.3.4** (L2) Limited resources are locked against races | Atomic `UPDATE ... RETURNING` consumes for codes, tokens and backup codes; capped counters through `INCR` | `storage/tests/one_time_tokens.rs::two_concurrent_consumers_get_exactly_one_row`<br />`handlers/setup_portal_tests.rs::parallel_adds_cannot_pass_ten` | met |
+| **2.4.1** (L2) Anti-automation protects costly functions | Rate limits, Turnstile captcha, lockouts and credential-stuffing levels (`crates/common/src/protection.rs`) | `handlers/protection_tests.rs::spray_gets_delay_at_five_and_429_for_failing_requests_at_fifteen_with_the_ratio`<br />`handlers/captcha_risk_tests.rs::reset_request_without_token_is_403_when_turnstile_is_on` | met |
+
+## V3 Web frontend security
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **3.2.1** (L1) Responses are not rendered in the wrong context | Content types from the bytes for uploads, `X-Content-Type-Options: nosniff`, CSP and `X-Frame-Options` in `crates/api/src/security_headers.rs`; uploaded SVG served sandboxed | `branding_routes_tests.rs::files_are_checked_served_safely_and_kept_while_used` | met |
+| **3.2.2** (L1) Text is rendered as text, not HTML | React escapes values; `web/src` has no `dangerouslySetInnerHTML` outside tests; server HTML goes through `escape` | none | met, untested |
+| **3.3.1** (L1) Cookies are `Secure` and prefixed | Session and setup cookies are `__Host-` and `Secure` (`crates/api/src/cookies.rs`); the SSO binding and handoff cookies have no prefix and are `Secure` only when the service is not on plain http (`handlers/sso.rs`) | `cookies.rs::the_session_cookie_has_exactly_the_attributes_the_design_names`<br />`handlers/sso.rs::the_cookie_is_secure_on_https_and_cross_site_only_for_saml` | partial |
+| **3.3.2** (L2) `SameSite` fits each cookie's purpose | Session and setup cookies `Strict`; SSO handoff `Lax`; SAML binding cookie `None` only because the IdP posts cross-site | `handlers/sso.rs::the_cookie_is_secure_on_https_and_cross_site_only_for_saml` | met |
+| **3.3.3** (L2) Cookies use the `__Host-` prefix | Session and setup cookies do; `lullaby_sso_bind` and `lullaby_sso_handoff` are scoped to `Path=/sso/` and carry no prefix | `cookies.rs::the_setup_cookie_is_the_session_cookie_under_its_own_name` | partial |
+| **3.3.4** (L2) Session cookies are `HttpOnly` | All four cookies set `HttpOnly` | `cookies.rs::the_session_cookie_has_exactly_the_attributes_the_design_names` | met |
+| **3.4.1** (L1) `Strict-Transport-Security` on all responses | Set for every response, one year with `includeSubDomains` and `preload`, in `security_headers_middleware` | none | met, untested |
+| **3.4.2** (L1) CORS origin is fixed or checked against an allowlist | Allowlist from `CORS_ALLOWED_ORIGINS` plus each client's `allowed_origins`, read once at boot (`crates/api/src/routes.rs`); with none configured the layer answers `*` without credentials; a public bind with none or `*` is refused at boot | `common/src/config.rs::empty_cors_fails`<br />`common/src/config.rs::wildcard_cors_fails` | partial |
+| **3.4.3** (L2) CSP restricts what the page loads | `DEFAULT_CSP` in `security_headers.rs`: `default-src 'self'`, one third-party script and frame origin (Turnstile), no `unsafe-eval`, `style-src` allows inline styles | `security_headers.rs::csp_allows_turnstile_script_and_frame_only` | met |
+| **3.4.4** (L2) `X-Content-Type-Options: nosniff` on all responses | `security_headers_middleware` | `branding_routes_tests.rs::files_are_checked_served_safely_and_kept_while_used` | met |
+| **3.4.5** (L2) A referrer policy is set | `strict-origin-when-cross-origin`, and `no-referrer` on pages whose address carries a token (`/org-setup`, `/setup/`, `/magic/`, `/universal-login`) | none | met, untested |
+| **3.4.6** (L2) `frame-ancestors` is set on every response | `frame-ancestors 'none'` in the CSP, plus `X-Frame-Options: DENY` | `security_headers.rs::csp_allows_turnstile_script_and_frame_only` | met |
+| **3.5.1** (L1) Cross-origin requests to sensitive functions are blocked without relying on preflight | Browser-session cookie requests must pass the same-origin check (`origin_allows`); other routes need a bearer token, which a browser does not attach on its own | `web_session_tests.rs::a_foreign_or_missing_origin_cannot_use_the_cookie` | met |
+| **3.5.2** (L1) If CORS preflight is relied on, preflight alone is not enough | N/A: no sensitive route relies on preflight; see 3.5.1 | none | N/A |
+| **3.5.3** (L1) Sensitive requests use POST, PUT, PATCH or DELETE | State changes use those methods; `GET /oauth/end-session` signs the browser out, as OpenID Connect RP-Initiated Logout specifies | none | partial |
+| **3.5.4** (L2) Separate applications use separate hostnames | The hosted sign-in, account center, admin console and API share one origin; separation is by `__Host-` cookies, CSP and per-route middleware (`admin_middleware`), not by hostname | none | partial |
+| **3.5.5** (L2) `postMessage` input is checked for origin | N/A: `web/src` does not use `postMessage` | none | N/A |
+| **3.7.1** (L2) Only supported client-side technology is used | React 19 and Vite 8 in `web/package.json`; no plug-ins | none | met, untested |
+| **3.7.2** (L2) Automatic redirects go only to trusted destinations | Redirect URIs matched exactly against the client's list; post-logout URIs matched exactly; `return_to` limited to a path on this site | `handlers/redirect_uri_tests.rs::authorize_matches_exactly_except_a_native_loopback_port`<br />`handlers/end_session_tests.rs::end_session_signs_out_and_redirects_only_to_a_registered_uri`<br />`handlers/sso_reauth.rs::return_to_is_a_path_on_this_site` | met |
+
+## V4 API and web service
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **4.1.1** (L1) Every body has a matching `Content-Type` | `Json`, `Form` and static handlers set the type; errors carry JSON bodies (`crates/api/src/error.rs`) | none | met, untested |
+| **4.1.2** (L2) Only user-facing endpoints redirect HTTP to HTTPS | N/A: the server speaks plain HTTP behind the operator's TLS-terminating proxy, which does any redirect (`site/content/docs/getting-started/installation.mdx`) | none | N/A |
+| **4.1.3** (L2) Intermediary-set headers cannot be overridden by the client | `crates/api/src/client_ip.rs` replaces caller-supplied address headers and honours forwarded values only from trusted peers | `client_ip.rs::middleware_replaces_caller_headers`<br />`client_ip.rs::spoofed_left_entries_are_ignored` | met |
+| **4.2.1** (L2) HTTP message boundaries are determined consistently | `hyper` parses requests; no custom framing; the proxy in front is the operator's | none | met, untested |
+| **4.3.1** (L2) GraphQL is protected against expensive queries | N/A: no GraphQL | none | N/A |
+| **4.3.2** (L2) GraphQL introspection is disabled in production | N/A: no GraphQL | none | N/A |
+| **4.4.1** (L1) WebSockets use WSS | N/A: no WebSocket endpoints (`git grep -i websocket` finds none) | none | N/A |
+| **4.4.2** (L2) WebSocket handshake checks `Origin` | N/A: no WebSocket endpoints | none | N/A |
+| **4.4.3** (L2) WebSocket session tokens follow session rules | N/A: no WebSocket endpoints | none | N/A |
+| **4.4.4** (L2) WebSocket tokens come from an authenticated HTTPS session | N/A: no WebSocket endpoints | none | N/A |
+
+## V5 File handling
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **5.1.1** (L2) Permitted file types and sizes are documented | `site/content/docs/operations/branding.mdx`: types from bytes, images 512 KB, fonts 1 MB, 200 files | none | met |
+| **5.2.1** (L1) Files are limited to a size that can be processed | `MAX_IMAGE_BYTES`, `MAX_FONT_BYTES`, `MAX_ASSETS` in `crates/api/src/brand_assets.rs` | `brand_assets.rs::sizes_are_limited_by_kind` | met |
+| **5.2.2** (L1) File type is checked against the content | Type read from the bytes, never from the name or `Content-Type` | `brand_assets.rs::images_and_fonts_are_known_by_their_bytes` | met |
+| **5.2.3** (L2) Archives are checked for unpacked size | N/A: archives are not accepted; fonts and images are stored and served as uploaded | none | N/A |
+| **5.3.1** (L1) Uploaded files are not run as server code | Brand files are rows in `branding_assets` and served as data with a fixed type, `nosniff` and a sandboxing CSP | `branding_routes_tests.rs::files_are_checked_served_safely_and_kept_while_used` | met |
+| **5.3.2** (L1) File paths are server-generated | A file's address is the SHA-256 of its bytes (`/branding/assets/<sha256>.<ext>`); no user filename reaches a path | `branding_routes_tests.rs::files_are_checked_served_safely_and_kept_while_used` | met |
+| **5.4.1** (L2) User-supplied filenames are validated or ignored | Downloads (audit export, account export) use server-chosen names in `Content-Disposition` | none | met, untested |
+| **5.4.2** (L2) Served filenames are encoded | Same server-chosen names (`audit_export.rs`, `audit_events.rs`, `admin_users.rs`) | none | met, untested |
+| **5.4.3** (L2) Untrusted files are scanned for malware | No scanning; uploads are limited to console administrators and to images, fonts and checked SVG | none | gap |
+
+## V6 Authentication
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **6.1.1** (L1) Documented anti-automation and brute-force defences | `site/content/docs/operations/protection.mdx` and `operations/rate-limiting.mdx` give the tiers, lockout steps and how a correct credential is never refused | none | met |
+| **6.1.2** (L2) Context-specific password word list is documented | No such list or page | none | gap |
+| **6.1.3** (L2) Multiple authentication paths are documented with their strength | `concepts/sign-in-methods.mdx` and `reference/flows.mdx` describe each path; there is no single table of the strength each path must reach | none | partial |
+| **6.2.1** (L1) Passwords are at least 8 characters | `PasswordPolicy::default` has `min_length: 8` (`crates/common/src/password_policy.rs`); 15 is not the default | `common/src/password_policy.rs::rejects_one_below_min_length`<br />`common/src/password_policy.rs::accepts_exactly_min_length` | met |
+| **6.2.2** (L1) Users can change their password | `PUT /password` (`handlers/account.rs` `change_password`) | `security_flow_tests.rs::changing_a_password_needs_the_current_one_and_a_strong_new_one` | met |
+| **6.2.3** (L1) Password change needs the current and the new password | `change_password` verifies the current password; wrong tries are capped at five | `handlers/session_revoke_on_change_tests.rs::wrong_current_password_is_capped_at_five_tries` | met |
+| **6.2.4** (L1) New passwords are checked against the 3,000 most common | Built-in list holds about 100 entries (`is_common_password`); the Have I Been Pwned range check (`enforce` by default) covers far more but fails open on a timeout | `common/src/password_policy.rs::rejects_common_passwords`<br />`handlers/sign_in_breach_tests.rs::hibp_timeout_fails_open_and_writes_no_memo` | partial |
+| **6.2.5** (L1) Passwords of any composition are allowed | The default policy requires an uppercase letter, a lowercase letter and a digit; an operator can switch each rule off | `common/src/password_policy.rs::test_rejects_no_uppercase` | partial |
+| **6.2.6** (L1) Password fields use `type=password` | Password inputs in `web/src` mask by default (for example `ReauthFields.tsx`) | none | met, untested |
+| **6.2.7** (L1) Paste and password managers are allowed | No paste blocking on password fields; `autoComplete` set to `current-password` and `new-password` | none | met, untested |
+| **6.2.8** (L1) Passwords are verified exactly as received | `PasswordService::verify` takes the password unchanged; no trimming or case change on the way in | `auth/src/password.rs::test_hash_and_verify` | met |
+| **6.2.9** (L2) Passwords of 64 characters or more are allowed | `max_length` defaults to 128 and `validate` counts bytes with `len()`, so 64 multi-byte characters can be refused | `common/src/password_policy.rs::unicode_password_accepted` | partial |
+| **6.2.10** (L2) No forced periodic rotation | `max_age_days` defaults to 0 (never expires) | `common/src/password_policy.rs::password_expiry_zero_never_expires` | met |
+| **6.2.11** (L2) Context-specific words are rejected | No context word list is applied | none | gap |
+| **6.2.12** (L2) New passwords are checked against breached passwords | k-anonymity range check in `crates/auth/src/breach.rs`, `enforce` by default, called from registration, change and reset; no handler test refuses a breached password (the test harness turns the checker off) | `auth/src/breach.rs::parses_suffix_count_lines_and_finds_the_suffix` | met, untested |
+| **6.3.1** (L1) Credential stuffing and brute force are limited | Per-address tiers, per-account lockout (1, 5, 15, 60 minutes), per-device and spray levels, captcha and LDAP sign-in refuses an empty password before it binds (`auth/src/ldap.rs`) | `handlers/lockout_tests.rs::the_lockout_steps_are_one_five_fifteen_and_sixty_minutes`<br />`handlers/protection_tests.rs::a_spray_over_login_is_answered_429_only_at_hard_and_only_when_failing`<br />`auth/src/ldap.rs::an_empty_password_is_refused_before_the_directory_is_asked` | met |
+| **6.3.2** (L1) No default accounts | No user rows in `migrations/`; the first Owner is made with `lullaby grant-owner` (`crates/api/src/owner_grant.rs`) | `owner_grant.rs::grants_a_verified_account_once_and_refuses_the_rest` | met, untested |
+| **6.3.3** (L2) Multi-factor or equivalent combination is required | Second factors are available and enforced for console administrators and by organization policy; an ordinary account without a factor signs in with one factor | `handlers/console_mfa_tests.rs::a_session_whose_sign_in_used_no_second_factor_is_told_to_sign_in_again` | partial |
+| **6.3.4** (L2) No undocumented authentication paths | Public routes are recorded in `crates/api/src/routes.rs`; no test lists the authentication paths against the documentation | `route_policy.rs::verify_declared_names_every_difference` | partial |
+| **6.4.1** (L1) Initial passwords and activation codes are random and policy-conforming | Activation codes and links are random (`OsRng`); an administrator-set initial password is chosen by the administrator and must be changed at first sign-in (`/login/password-change`) | `handlers/lockout_tests.rs::a_starting_password_step_is_not_a_completed_sign_in` | partial |
+| **6.4.2** (L1) No password hints or security questions | No such feature in the code or the schema | none | met, untested |
+| **6.4.3** (L2) Password reset does not bypass multi-factor | A reset by phone or email holds the account's factors for 72 hours with notices and a cancel link; a backup code or app code cancels the hold | `handlers/recovery_hold_tests.rs::phone_and_email_reset_the_password_and_hold_the_factors`<br />`handlers/recovery_hold_tests.rs::the_hold_removes_the_factors_after_72_hours` | met |
+| **6.4.4** (L2) Lost factors are recovered with identity proof at enrolment level | The recovery ladder counts proofs again at completion and removes factors only after the hold | `handlers/recovery_hold_tests.rs::complete_counts_the_rungs_again_against_the_account_as_it_is_now` | met |
+| **6.5.1** (L2) Codes and TOTP are single-use | Backup codes, TOTP steps (`totp_last_step`) and email and phone codes are consumed once and bound to their purpose | `handlers/mfa_writers_tests.rs::two_concurrent_uses_of_one_backup_code_succeed_once`<br />`handlers/totp_setup_tests.rs::an_authenticator_code_is_accepted_once` | met |
+| **6.5.2** (L2) Backup codes are stored as salted slow hashes | `hash_backup_code` in `crates/auth/src/totp.rs` is an unsalted SHA-256 of an 8-character code (about 41 bits) | `auth/src/totp.rs::backup_code_hash_deterministic` | gap |
+| **6.5.3** (L2) Codes and seeds come from a CSPRNG | `OsRng` for backup codes and SMS codes; `thread_rng` (a CSPRNG) for email codes; `totp-rs` `gen_secret` for seeds | `auth/src/totp.rs::backup_codes_unique` | met |
+| **6.5.4** (L2) Codes have at least 20 bits of entropy | Six-digit codes and 8-character backup codes | `auth/src/totp.rs::backup_code_format` | met |
+| **6.5.5** (L2) Codes and links have a defined lifetime | Email and SMS codes expire with their cache TTL; link tokens expire in storage; TOTP steps last 30 seconds; only the link-token expiry has a test | `storage/tests/one_time_tokens.rs::expired_tokens_cannot_be_consumed` | met, untested |
+| **6.6.1** (L2) SMS codes only to validated numbers, with stronger options offered | Numbers must be verified before use; TOTP and passkeys are offered; no notice about the risks of SMS was found in the UI or docs | `handlers/phone_attach_tests.rs::a_passwordless_account_with_a_phone_needs_an_otp_and_without_one_a_phone_needs_nothing` | partial |
+| **6.6.2** (L2) Out-of-band codes are bound to their request | Codes are stored as a hash bound to the request and verify only for their purpose | `auth/src/email_otp.rs::the_stored_code_is_a_hash_bound_to_its_request`<br />`auth/src/email_otp.rs::redis_a_code_verifies_only_for_its_purpose` | met |
+| **6.6.3** (L2) Code verification is rate limited | Five wrong guesses burn the code; per-number send budgets; atomic counters | `auth/src/email_otp.rs::redis_concurrent_wrong_guesses_cannot_exceed_the_limit`<br />`handlers/lockout_tests.rs::the_per_phone_otp_budget_stops_the_eleventh_request` | met |
+| **6.8.1** (L2) An identity cannot be spoofed through another IdP | Identities are keyed by issuer and subject; an email never links to an account that already has an identity for the provider | `handlers/sso_oidc_tests.rs::a_sign_in_ends_in_a_redirect_with_a_code_and_links_the_issuer_and_subject`<br />`handlers/social_tests.rs::a_second_identity_is_not_linked_by_email_to_an_account_that_has_one` | met |
+| **6.8.2** (L2) Signatures on assertions are always checked | SAML responses must be signed (SHA-1 refused); OIDC ID tokens are verified against the provider's keys; social tokens must be RS256 | `handlers/sso_saml_tests.rs::an_unsigned_response_is_refused`<br />`handlers/sso_saml_tests.rs::an_attribute_changed_after_signing_is_refused`<br />`handlers/sso_oidc_tests.rs::an_id_token_that_does_not_verify_is_refused` | met |
+| **6.8.3** (L2) SAML assertions are used once | Assertion ids are claimed in the cache; without a cache the guard fails closed | `handlers/sso_saml_tests.rs::a_replayed_assertion_is_refused_and_audited_by_hash`<br />`handlers/sso_saml_tests.rs::without_a_cache_the_replay_guard_fails_closed_with_503` | met |
+| **6.8.4** (L2) Required authentication strength is checked from IdP data | `amr`, `acr` and authentication context classes are mapped to the organization's MFA rule | `handlers/sso_saml_tests.rs::a_listed_authn_context_class_or_the_attestation_satisfies_org_mfa`<br />`handlers/sso_binding_tests.rs::idp_mfa_opens_an_mfa_organization_to_a_session_bound_to_it_and_sso_alone_does_not` | met |
+
+## V7 Session management
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **7.1.1** (L2) Session timeouts are documented | `clients/custom-clients.mdx`: a browser session lasts 1 hour idle and 24 hours in all; a native app 30 days idle and 90 in all | none | met |
+| **7.1.2** (L2) Concurrent session policy is documented | `clients/custom-clients.mdx`: `max_sessions_per_user`, default 5; a new sign-in past the cap ends the oldest | none | met |
+| **7.1.3** (L2) Federated session handling is documented | `enterprise/saml.mdx` and `enterprise/sso.mdx` describe sign-in and SAML single logout; OIDC back-channel logout is not offered | none | partial |
+| **7.2.1** (L1) Session tokens are verified by a trusted backend | `auth_middleware` and `admin_middleware` verify every token and check the session row | `middleware.rs::userinfo_refuses_a_revoked_session_or_token_at_once` | met |
+| **7.2.2** (L1) Session tokens are generated dynamically | Random refresh tokens and 256-bit cookie secrets; access tokens are signed per session | `auth/src/jwt.rs::refresh_tokens_unique` | met |
+| **7.2.3** (L1) Reference tokens are unique and from a CSPRNG | `generate_refresh_token` and the cookie secret use 256 random bits | `auth/src/jwt.rs::refresh_token_format`<br />`auth/src/jwt.rs::refresh_tokens_unique` | met |
+| **7.2.4** (L1) A new token is issued on sign-in and the old one ends | Each sign-in creates a new session; the browser exchange converts a token once. Step-up and re-authentication issue a proof, not a new session | `web_session_tests.rs::the_exchange_sets_the_cookie_once_and_a_replay_revokes_the_session` | partial |
+| **7.3.1** (L2) An inactivity timeout is enforced | Idle limit stored on the session; browser sessions end after one idle hour | `handlers/token_lifetime_tests.rs::a_browser_session_idle_for_over_an_hour_is_over` | met |
+| **7.3.2** (L2) An absolute session lifetime is enforced | Absolute deadline stored on the session; refresh cannot pass it | `handlers/token_lifetime_tests.rs::a_browser_session_past_its_day_is_over`<br />`storage/tests/refresh_rotation.rs::a_session_past_its_absolute_lifetime_ends` | met |
+| **7.4.1** (L1) Ended sessions cannot be used again | Logout revokes the session; its refresh token and access tokens are refused at once | `security_flow_tests.rs::logout_ends_the_session_so_its_refresh_token_stops_working`<br />`handlers/revoke_tests.rs::a_revoked_access_token_is_refused_everywhere_while_its_session_lives` | met |
+| **7.4.2** (L1) Sessions end when an account is disabled or deleted | Suspending an account through the admin route revokes its sessions and tokens; refresh and the code and password sign-in paths refuse a suspended account, but the review found sign-in paths that still issue tokens to one | `middleware.rs::suspending_through_the_admin_route_revokes_sessions_and_tokens`<br />`handlers/suspended_tests.rs::refresh_refuses_a_suspended_account_and_still_serves_an_active_one` | partial |
+| **7.4.3** (L2) Other sessions can be ended after a factor change | A password or email change revokes the other sessions automatically; the same is not shown for adding or removing a passkey or authenticator app | `handlers/session_revoke_on_change_tests.rs::password_change_revokes_other_sessions_and_keeps_the_callers` | partial |
+| **7.4.4** (L2) Logout is easy to reach on authenticated pages | The user menu in `web/src/components/Sidebar.tsx` offers Sign out; other layouts were not checked | none | met, untested |
+| **7.4.5** (L2) Administrators can end a user's sessions | `POST /admin/users/:id/sessions/revoke` (behind step-up) and `DELETE /admin/sessions/:id` | `handlers/admin_users_tests.rs::sign_out_everywhere_ends_every_session_of_that_user_only`<br />`handlers/admin_status_tests.rs::revoking_a_session_checks_its_account_and_audits_only_real_revocations` | met |
+| **7.5.1** (L2) Sensitive account changes need re-authentication | Step-up proofs for email and phone change, factor changes, deletion and console actions | `handlers/step_up_routes_tests.rs::changing_a_users_email_or_phone_needs_a_proof_and_leaves_it_unverified`<br />`handlers/factor_change_tests.rs::regenerating_backup_codes_with_a_bearer_alone_is_refused` | met |
+| **7.5.2** (L2) Users can list and end their sessions after re-authenticating | `GET /sessions`, `DELETE /sessions/:id` and `POST /sessions/revoke-all` need a signed-in session; a fresh factor proof is required only while a recovery hold is active | `security_flow_tests.rs::one_person_cannot_end_anothers_session`<br />`handlers/recovery_hold_tests.rs::while_a_hold_is_active_signing_other_sessions_out_needs_a_factor_proof` | partial |
+| **7.6.1** (L2) RP and IdP session lifetime behaves as documented | SAML single logout ends the bound sessions of the person in that organization only; OIDC back-channel logout is not implemented | `handlers/sso_saml_tests/slo.rs::a_logout_request_ends_every_bound_session_of_the_person_in_that_org_only` | partial |
+| **7.6.2** (L2) A session needs consent or an explicit action | SSO starts from the person's own action on the hosted page; handoffs are bound to the browser that began them | none | met, untested |
+
+## V8 Authorization
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **8.1.1** (L1) Function and data access rules are documented | `concepts/org-roles.mdx`, `operations/admin-console.mdx` (console roles), `operations/management-api.mdx` (key scopes) | none | met |
+| **8.1.2** (L2) Field-level access rules are documented | `concepts/user-metadata.mdx` separates public and private metadata; other field rules are in code | none | partial |
+| **8.2.1** (L1) Function access needs explicit permission | Console role matrix (`required_console_role`), scoped management keys, organization roles and `route_policy.rs`; Lullaby's own account routes accept only tokens addressed to Lullaby or a first-party client (`AppState::verify_own_bearer`) | `handlers/console_roles_tests.rs::role_matrix_sweep`<br />`management_keys_tests.rs::a_key_is_held_to_its_scopes_and_never_past_admin`<br />`handlers/console_roles_tests.rs::a_bearer_token_is_refused_for_every_role` | met |
+| **8.2.2** (L1) Data access needs permission for that data | Handlers scope every query by the caller's user or organization; foreign ids answer 404 | `security_flow_tests.rs::one_person_cannot_end_anothers_session`<br />`handlers/org_roles_tests.rs::a_foreign_role_id_is_404`<br />`handlers/org_webhooks_tests.rs::members_other_organizations_and_a_parents_admin_are_refused` | met |
+| **8.2.3** (L2) Field access needs permission for that field | Private metadata never reaches a token; a bound session reads a redacted profile; webhook addresses are cut for lower roles | `handlers/admin_users_tests.rs::private_metadata_never_reaches_a_token_and_public_metadata_does`<br />`handlers/sso_binding_people_tests.rs::the_profile_of_a_bound_session_is_redacted` | met |
+| **8.3.1** (L1) Authorization is enforced in a trusted layer | Middleware and handlers on the server; every protected route must be declared in `PROTECTED_ROUTES` or the server refuses to start | `route_policy.rs::verify_declared_names_every_difference` | met |
+| **8.4.1** (L2) Cross-tenant operations are blocked | Organization-bound sessions are refused on every other organization's routes; audit reads filter by organization | `handlers/sso_binding_people_tests.rs::every_org_guard_refuses_another_org_to_a_bound_session`<br />`storage/tests/audit_v2.rs::organization_filter_never_leaks_another_organizations_events` | met |
+
+## V9 Self-contained tokens
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **9.1.1** (L1) Tokens are verified by signature before use | `JwtService::verify_access_token` verifies RS256 by `kid` over the key ring | `security_flow_tests.rs::a_tampered_access_token_is_refused_and_the_real_one_is_not`<br />`auth/src/jwt.rs::wrong_secret_rejected` | met |
+| **9.1.2** (L1) Only allowlisted algorithms are accepted | RS256 by key ring; legacy HS256 with the instance secret is still accepted for access tokens; `none` is refused; other token kinds accept RS256 only | `auth/src/jwt.rs::alg_none_and_wrong_secret_hs256_refused`<br />`handlers/social_tests.rs::only_rs256_tokens_are_accepted` | partial |
+| **9.1.3** (L1) Verification keys come from trusted sources | Signing keys come from the sealed key ring; an unknown `kid` is refused and reloads are rate limited; upstream keys come from the issuer's discovery document | `auth/src/jwt.rs::unknown_kid_is_invalid`<br />`key_ring_tests.rs::unknown_kid_reload_is_rate_limited` | met |
+| **9.2.1** (L1) Token validity time is enforced | `exp` is required and checked | `auth/src/jwt.rs::expired_token_rejected` | met |
+| **9.2.2** (L2) Token type is checked before use | ID tokens, M2M tokens and impersonation tokens are refused where an access token is required | `auth/src/jwt.rs::id_token_shape_is_not_accepted_as_access_token`<br />`auth/src/jwt.rs::verify_access_token_refuses_m2m_issuer` | met |
+| **9.2.3** (L2) The receiving service accepts only its own audience | Lullaby's own account routes accept only a token addressed to the issuer or to a client that is first-party now (`AppState::verify_own_bearer`, `crates/api/src/main.rs`); a token addressed to any other client is refused there and accepted only at `/userinfo`, introspection, revocation and token exchange | `own_token_tests.rs::an_app_token_is_refused_on_lullabys_own_routes_and_accepted_at_userinfo`<br />`own_token_tests.rs::flipping_a_client_to_third_party_turns_its_tokens_into_app_tokens`<br />`auth/src/jwt.rs::token_with_wrong_audience_rejected` | met |
+| **9.2.4** (L2) Tokens signed with a shared key carry an audience restriction | Every access token carries an `aud`; audiences are the registered clients, which is what the gap in 9.2.3 relies on | `auth/src/jwt.rs::every_create_function_sets_an_audience` | partial |
+
+## V10 OAuth and OIDC
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **10.1.1** (L2) Tokens go only to components that need them | The web app holds no token: a `__Host-` `HttpOnly` cookie carries a browser session | `web_session_tests.rs::the_cookie_opens_console_and_account_routes` | met |
+| **10.1.2** (L2) The client accepts values only from its own flow | Upstream sign-in binds `state` and a browser cookie to the request; a callback without them is refused before the IdP is called | `handlers/sso_oidc_tests.rs::a_callback_without_the_cookie_is_refused_before_the_idp_is_called`<br />`handlers/sso_oidc_tests.rs::a_state_of_another_organization_is_refused_and_spent` | met |
+| **10.2.1** (L2) Code flow clients defend against CSRF | `state` plus a binding cookie, and PKCE, on upstream OIDC and SAML sign-in | `handlers/sso_oidc_tests.rs::a_cookie_for_another_state_or_a_made_up_one_is_refused`<br />`handlers/sso_oidc_tests.rs::a_public_client_finishes_sso_with_pkce_state_and_nonce` | met |
+| **10.2.2** (L2) Clients with several servers defend against mix-up | Each upstream connection has its own pinned issuer and state; multi-tenant issuers are compared strictly or refused | `auth/src/upstream_oidc.rs::single_tenant_issuer_is_compared_exactly`<br />`handlers/sso_oidc_tests.rs::a_stored_multi_tenant_issuer_fails_closed` | met |
+| **10.3.1** (L2) The resource server accepts only its own audience | Same control as 9.2.3 (`AppState::verify_own_bearer`) | `own_token_tests.rs::an_app_token_is_refused_on_lullabys_own_routes_and_accepted_at_userinfo` | met |
+| **10.3.2** (L2) Scopes decide delegated authorization | Management and internal keys are checked against scopes; organization M2M tokens carry a subset of the app's scopes | `handlers/internal_api_keys_tests.rs::only_the_verify_scope_reaches_the_route`<br />`handlers/org_m2m_tests.rs::requested_scopes_are_a_subset_of_the_apps_and_of_the_registry` | met |
+| **10.3.3** (L2) Users are identified by issuer and subject | Our access tokens have one issuer and a `sub` that is a never-reused user id | none | met, untested |
+| **10.3.4** (L2) Required authentication strength is verified | Tokens carry `amr` and `acr`; the console and step-up check them | `handlers/session_assurance_tests.rs::password_and_totp_assurance_survives_the_code_the_id_token_and_both_refreshes`<br />`handlers/console_mfa_tests.rs::a_session_whose_sign_in_used_no_second_factor_is_told_to_sign_in_again` | met |
+| **10.4.1** (L1) Redirect URIs match a registered list exactly | Exact match; only a native loopback port may vary | `handlers/redirect_uri_tests.rs::authorize_matches_exactly_except_a_native_loopback_port`<br />`security_flow_tests.rs::authorize_refuses_plain_pkce_and_an_unregistered_redirect_uri` | met |
+| **10.4.2** (L1) Authorization codes are single-use and reuse revokes tokens | `CodeStore::consume` is one atomic `UPDATE`; a second exchange is refused, but tokens issued from the first are not revoked | `storage/tests/hashed_codes.rs::an_authorization_code_is_stored_hashed_and_found_by_the_raw_code` | partial |
+| **10.4.3** (L1) Authorization codes are short-lived | Codes expire after 5 minutes (`authorize.rs`) and `consume` checks `expires_at` | none | met, untested |
+| **10.4.4** (L1) Each client may use only the grants it needs | No implicit or password grant exists; the token endpoint offers code, refresh, client credentials, device and token exchange to any client that passes each grant's checks; no per-client grant list was found | none | partial |
+| **10.4.5** (L1) Refresh token replay is mitigated for public clients | `POST /refresh` and the refresh grant at `POST /token` both rotate through `SessionStore::rotate_refresh` in one transaction and revoke the family on replay | `storage/tests/refresh_rotation.rs::replayed_old_hash_revokes_whole_family`<br />`handlers/refresh_binding_tests.rs::concurrent_refreshes_of_one_token_let_exactly_one_through`<br />`handlers/refresh_binding_tests.rs::replaying_a_rotated_token_revokes_the_session` | met |
+| **10.4.6** (L2) The code grant requires PKCE | Public clients must send a challenge; `require_pkce` is on by default; `plain` is refused | `security_flow_tests.rs::authorize_refuses_plain_pkce_and_an_unregistered_redirect_uri`<br />`auth/src/pkce.rs::pkce_wrong_verifier_rejected` | met |
+| **10.4.7** (L2) Dynamic client registration is safe | N/A: registration is not open to the public; `POST /clients/register` needs a management key or admin session | none | N/A |
+| **10.4.8** (L2) Refresh tokens have an absolute expiry | Absolute deadline per session class, also under sliding use | `storage/tests/refresh_rotation.rs::a_session_past_its_absolute_lifetime_ends` | met |
+| **10.4.9** (L2) Users can revoke refresh tokens and sessions | `GET /apps`, `DELETE /apps/:client_id`, `GET /sessions`, `DELETE /sessions/:id` | `handlers/revoke_tests.rs::withdrawing_an_apps_access_refuses_its_access_tokens_at_once` | met |
+| **10.4.10** (L2) Confidential clients are authenticated on back-channel calls | The token endpoint, PAR and introspection check the client secret in constant time (`client_auth.rs`, `par.rs`); `POST /token/revoke` and `POST /oauth/revoke` take the token alone | `handlers/org_m2m_tests.rs::disabled_app_or_revoked_credential_invalid_client` | partial |
+| **10.4.11** (L2) Clients get only the scopes they need | Scopes are drawn from a registry and intersected with the client's | `handlers/org_m2m_tests.rs::requested_scopes_are_a_subset_of_the_apps_and_of_the_registry` | met |
+| **10.5.1** (L2) Upstream ID token replay is mitigated | A `nonce` is sent and checked on upstream OIDC sign-in | `handlers/sso_oidc_tests.rs::a_wrong_nonce_is_refused` | met |
+| **10.5.2** (L2) Users are identified by `sub` | Links store issuer and subject | `handlers/sso_oidc_tests.rs::a_sign_in_ends_in_a_redirect_with_a_code_and_links_the_issuer_and_subject` | met |
+| **10.5.3** (L2) A rogue authorization server cannot impersonate another | The issuer in the ID token must equal the configured issuer | `handlers/social_tests.rs::another_issuer_is_refused` | met |
+| **10.5.4** (L2) The ID token audience is checked | `aud` must name the client | `handlers/social_tests.rs::a_token_for_another_audience_is_refused` | met |
+| **10.5.5** (L2) Back-channel logout tokens are validated | N/A: Lullaby does not receive OIDC back-channel logout | none | N/A |
+| **10.6.1** (L2) Only `code` style response modes | `response_type` other than `code` is refused in `handlers/authorize.rs`; discovery lists only `code` and `query` (`crates/common/src/oidc.rs`) | none | met, untested |
+| **10.6.2** (L2) Forced logout is mitigated | `GET /oauth/end-session` revokes the browser session only with the `__Host-` cookie (`SameSite=Strict`) and the session named by a verified `id_token_hint`; no confirmation page | `handlers/end_session_tests.rs::end_session_signs_out_and_redirects_only_to_a_registered_uri` | partial |
+| **10.7.1** (L2) The user consents to each authorization | The hosted consent page runs for third-party clients; browser sign-in through social and upstream providers for third-party apps skips it | `e2e/consent.spec.ts::a third-party app asks for consent, and Allow returns the person to it` | partial |
+| **10.7.2** (L2) The consent prompt is clear | The page names the app and lists what it can do | `e2e/consent.spec.ts::a third-party app asks for consent, and Allow returns the person to it` | met |
+| **10.7.3** (L2) Users can review and revoke consents | `/apps` lists and withdraws; withdrawing refuses the app's tokens at once | `handlers/revoke_tests.rs::withdrawing_an_apps_access_refuses_its_access_tokens_at_once` | met |
+
+## V11 Cryptography
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **11.1.1** (L2) A key management policy exists | Signing keys have a lifecycle (rotate, retire window, revoke) and master keys rotate (`SECRETS_MASTER_KEYS`); no page states a policy against SP 800-57 | `key_lifecycle_tests.rs::retire_window_is_the_longest_token_life_plus_fifteen_minutes` | partial |
+| **11.1.2** (L2) A cryptographic inventory is kept | None | none | gap |
+| **11.2.1** (L2) Validated cryptographic libraries are used | RustCrypto crates, `jsonwebtoken`, `webauthn-rs`, OpenSSL and `samael`; `contributing/rust-rules.mdx` forbids hand-rolled crypto | none | met, untested |
+| **11.2.2** (L2) Algorithms and keys can be swapped | Key ids on signing keys and sealed values, rotation of every sealed column, Argon2 parameters stored in the hash; token algorithms are fixed in code | `storage/tests/secrets_at_rest.rs::rotation_moves_every_row_to_the_active_key_and_status_reports_no_stragglers`<br />`key_ring_tests.rs::retired_key_token_verifies_until_verify_until` | partial |
+| **11.2.3** (L2) All primitives give 128 bits of security | Argon2id, AES-256-GCM, SHA-256 and RSA-3072 SAML keys do; RS256 token keys are RSA-2048 (`crates/auth/src/keys.rs`), about 112 bits | none | partial |
+| **11.3.1** (L1) Insecure modes and paddings are not used | No ECB; AES-GCM for data at rest; RS256 is RSASSA-PKCS1-v1_5 and SAML accepts AES-CBC assertions from IdPs, for interoperability | `auth/src/saml.rs::encryption_methods_are_exactly_aes128_gcm_aes128_cbc_and_rsa_oaep_mgf1p` | partial |
+| **11.3.2** (L1) Only approved ciphers and modes | AES-256-GCM at rest; see 11.3.1 for the SAML exception | `common/src/crypto.rs::round_trip` | partial |
+| **11.3.3** (L2) Encrypted data is authenticated | AES-256-GCM with associated data per column | `common/src/crypto.rs::wrong_aad_fails`<br />`common/src/crypto.rs::tampering_is_detected` | met |
+| **11.4.1** (L1) Only approved hash functions | SHA-256 and HMAC-SHA-256; SHA-1 only inside TOTP and the breach range protocol; SAML SHA-1 refused | `auth/src/saml.rs::verifies_a_sha256_response_and_refuses_sha1_and_unknown_requests` | met |
+| **11.4.2** (L2) Passwords use a slow password hash | Argon2id, 19 MiB, 2 passes; stored hashes with extreme costs are refused before any work | `auth/src/password.rs::hash_uses_pinned_argon2id_params` | met |
+| **11.4.3** (L2) Hashes in signatures are collision resistant | SHA-256 in RS256 and SAML | `auth/src/saml.rs::verifies_a_sha256_response_and_refuses_sha1_and_unknown_requests` | met |
+| **11.4.4** (L2) Keys derived from passwords use key stretching | N/A: no key is derived from a password | none | N/A |
+| **11.5.1** (L2) Non-guessable values use a CSPRNG with 128 bits | Refresh tokens, cookie secrets, API keys and management keys use 256 random bits; email and SMS codes and backup codes are short by design | `auth/src/api_key.rs::secret_is_256_random_bits_and_never_repeats` | partial |
+| **11.6.1** (L2) Only approved algorithms for keys and signatures | RSA and ECDSA (WebAuthn, Apple ES256); no custom schemes | none | met, untested |
+
+## V12 Secure communication
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **12.1.1** (L1) Only TLS 1.2 and 1.3 are enabled | The server does not terminate TLS; the operator's proxy does. Outbound clients use rustls or native-tls defaults | none | partial |
+| **12.1.2** (L2) Only recommended cipher suites | Same: the proxy's configuration; outbound clients use library defaults | none | partial |
+| **12.1.3** (L2) mTLS client certificates are validated | N/A: no mTLS authentication | none | N/A |
+| **12.2.1** (L1) TLS for all client connections, no fallback | HSTS on every response; outbound webhooks, log streams and IdP metadata are https only; inbound TLS is the proxy's | `auth/src/net_guard.rs::private_loopback_http_and_cgnat_urls_refused` | partial |
+| **12.2.2** (L1) Publicly trusted certificates | N/A: certificates belong to the operator's proxy | none | N/A |
+| **12.3.1** (L2) TLS for every inbound and outbound connection | Outbound HTTP is https only; database and cache TLS depend on the operator's URLs (`sqlx` with rustls); LDAP TLS settings are not applied | none | partial |
+| **12.3.2** (L2) TLS clients validate certificates | HTTP clients validate by default; the LDAP client ignores the configured TLS settings (`crates/auth/src/ldap.rs` builds plain `LdapConnSettings`) | none | partial |
+| **12.3.3** (L2) TLS between internal HTTP services | OpenFGA and the peer console are operator-set URLs; the peer URL must be https, no check of OpenFGA's scheme was found | `common/src/config.rs::public_bind_needs_deployment_name_and_an_https_peer_when_one_is_set` | partial |
+| **12.3.4** (L2) Internal services use trusted certificates | Library defaults; no pinning or private CA setting | none | partial |
+
+## V13 Configuration
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **13.1.1** (L2) Communication needs are documented | `getting-started/configuration.mdx`, `operations/messaging.mdx`, `operations/openfga.mdx` and `clients/webhooks.mdx` cover each integration; there is no single inventory of external services | none | partial |
+| **13.2.1** (L2) Backend communication is authenticated | SCIM tokens, internal API keys, management keys and signed webhooks; each rejects unknown or wrong secrets alike | `handlers/internal_api_keys_tests.rs::verify_unknown_equals_wrong_secret`<br />`scim/middleware_tests.rs::a_request_with_no_valid_directory_token_is_401_with_www_authenticate` | met |
+| **13.2.2** (L2) Backend accounts have least privilege | Keys carry scopes and organization limits; database and cache account privileges are the operator's | `management_keys_tests.rs::a_key_is_held_to_its_scopes_and_never_past_admin` | partial |
+| **13.2.3** (L2) No default service credentials | `deploy/docker-compose.yml` requires `POSTGRES_PASSWORD` with no default; boot refuses a missing `SECRETS_MASTER_KEYS` or `PROTECTION_KEY` on a public bind | none | met, untested |
+| **13.2.4** (L2) Outbound destinations are allowlisted | `net_guard` denies internal and reserved addresses; destinations are administrator-supplied URLs, not an allowlist | `auth/src/net_guard.rs::forbidden_ip_is_the_one_list` | partial |
+| **13.2.5** (L2) The server allowlists where it may send requests | Same as 13.2.4; no egress allowlist in the service | `auth/src/net_guard.rs::private_loopback_http_and_cgnat_urls_refused` | partial |
+| **13.3.1** (L2) Secrets are managed in a vault or secret store | Secrets come from the environment or the platform's secret store; secrets in the database are sealed with `SECRETS_MASTER_KEYS` (AES-256-GCM, rotatable); there is no built-in vault client | `storage/tests/secrets_at_rest.rs::every_column_is_encrypted_on_write_and_plaintext_on_read` | partial |
+| **13.3.2** (L2) Access to secrets follows least privilege | Secret material is never returned by the API after creation; secrets are shown once | `signing_keys_routes_tests.rs::list_shows_state_and_age_and_never_key_material`<br />`management_keys_tests.rs::an_owner_creates_lists_and_revokes_a_key_and_the_secret_is_shown_once` | met |
+| **13.4.1** (L1) No source control metadata in the deployment | The `Dockerfile` copies the built binary and static files into the runtime image only | none | met, untested |
+| **13.4.2** (L2) Debug modes are off in production | Test mode, loopback issuers and log-only providers are refused on production; the insecure override is an explicit `LULLABY_ALLOW_INSECURE` | `common/src/config.rs::test_mode_matches_globs_and_is_refused_on_production`<br />`common/src/config.rs::log_providers_are_refused_in_production` | met |
+| **13.4.3** (L2) No directory listings | The static handler serves files and falls back to the app's page (`routes.rs`); it lists no directory | none | met, untested |
+| **13.4.4** (L2) HTTP `TRACE` is not supported | No `TRACE` route; Axum answers an unrouted method with 405 | none | met, untested |
+| **13.4.5** (L2) Documentation and monitoring endpoints are not exposed unintentionally | `/metrics` is behind the admin guard; `/openapi.json` and `/docs` are public on purpose; `/health/detailed` and `/version` answer without authentication and report version, revision, uptime and component status | none | partial |
+
+## V14 Data protection
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **14.1.1** (L2) Sensitive data is identified and classified | `operations/privacy.mdx` lists retention classes and rights requests; no classification table | `storage/tests/retention.rs::contact_data_classes_are_seeded_and_in_the_schedule` | partial |
+| **14.1.2** (L2) Protection requirements are documented per level | `operations/privacy.mdx` (retention, erasure), `reference/database.mdx` (what is sealed or hashed); no per-level requirements table | none | partial |
+| **14.2.1** (L1) Sensitive data is not sent in URLs | One-time tokens for magic links, email verification and recovery cancel travel in a path or query; they are hashed at rest, redacted from request logs and pages send `no-referrer`; the authorization code is in the redirect query by specification | `security_headers.rs::token_paths_are_redacted_before_logging`<br />`security_headers.rs::request_log_line_has_request_id_pattern_and_no_query` | partial |
+| **14.2.2** (L2) Sensitive data is not cached by server components | Every response is `no-store` except the public JWKS | `signing_keys_tests.rs::jwks_is_cacheable_for_a_minute_and_other_routes_are_not`<br />`static_routes_tests.rs::fonts_are_cached_for_a_year_and_nothing_else_is` | met |
+| **14.2.3** (L2) Sensitive data is not sent to untrusted parties | No trackers; counters stay in the deployment (`operations/telemetry.mdx`); Turnstile and the breach range check are the outbound calls, each optional or prefix-only | `auth/src/captcha.rs::default_timeout_is_three_seconds_and_errors_carry_no_request_data` | partial |
+| **14.2.4** (L2) Controls for sensitive data are enforced | Redaction in logs (`crates/common/src/redact.rs`), sealed columns, retention schedule, erasure with proof | `storage/tests/secrets_at_rest.rs::every_column_is_encrypted_on_write_and_plaintext_on_read`<br />`storage/tests/retention.rs::create_execute_stores_a_verifiable_proof_and_a_tombstone`<br />`handlers/internal_api_keys_tests.rs::no_log_line_holds_a_secret_or_its_digest` | met |
+| **14.3.1** (L1) Authenticated data is cleared from the client at logout | The app holds no tokens; `localStorage` holds only a short-lived parked sign-in request (`web/src/lib/api-helpers.ts`) | none | met, untested |
+| **14.3.2** (L2) Anti-caching headers on sensitive responses | `Cache-Control: no-store, no-cache, must-revalidate, private` and `Pragma: no-cache` | `signing_keys_tests.rs::jwks_is_cacheable_for_a_minute_and_other_routes_are_not`<br />`static_routes_tests.rs::fonts_are_cached_for_a_year_and_nothing_else_is` | met |
+| **14.3.3** (L2) Browser storage holds no sensitive data | No tokens; `sessionStorage` keeps a pending invitation token and `localStorage` a parked authorize request for 15 minutes | none | partial |
+
+## V15 Secure coding and architecture
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **15.1.1** (L1) Remediation time frames for vulnerable components are documented | `SECURITY.md` sets report handling times, not dependency remediation times | none | gap |
+| **15.1.2** (L2) A software inventory or SBOM is maintained | Lockfiles (`Cargo.lock`, `package-lock.json`) exist; no SBOM is generated | none | gap |
+| **15.1.3** (L2) Resource-demanding functions are documented | Argon2 concurrency cap and hash costs in code; rate limits in `operations/rate-limiting.mdx`; no page lists the costly functions | none | partial |
+| **15.2.1** (L1) Components are within remediation time frames | The `audit` job in `.github/workflows/ci.yml` runs `cargo audit`; no equivalent for the `web/`, `packages/` and `site/` npm trees | none | partial |
+| **15.2.2** (L2) Defences against loss of availability | Argon2 permits and a ceiling on stored hash cost, rate tiers, capped counters; no explicit request body limit or request timeout layer beyond Axum's defaults | `auth/src/password.rs::a_stored_hash_with_an_extreme_memory_cost_is_refused_quickly`<br />`ratelimit.rs::without_a_cache_the_process_still_limits` | partial |
+| **15.2.3** (L2) Only required functionality is in production | SSO and SCIM have off switches; the binary also serves `/docs` and `/openapi.json` | `scim/middleware_tests.rs::the_flag_off_answers_a_scim_shaped_404_for_everything_under_scim`<br />`handlers/sso_saml_tests/slo.rs::with_sso_switched_off_the_endpoint_does_nothing` | partial |
+| **15.3.1** (L1) Only the required fields are returned | Typed response structs; event feeds without PII for organization keys; key lists without material | `handlers/events_feed_tests.rs::org_feed_has_no_pii`<br />`signing_keys_routes_tests.rs::list_shows_state_and_age_and_never_key_material` | met |
+| **15.3.2** (L2) Backend calls do not follow redirects | Webhooks, log streams, SAML metadata and upstream OIDC never follow redirects; the breach, captcha, domain check, SMS and email provider clients use the library default | `auth/src/net_guard.rs::redirect_not_followed` | partial |
+| **15.3.3** (L2) Mass assignment is prevented | Each route deserializes into its own struct with named fields; 41 `deny_unknown_fields` uses | `handlers/internal_api_keys_tests.rs::the_body_is_json_with_one_key_and_nothing_else_is_taken` | met |
+| **15.3.4** (L2) The original client IP is transferred correctly | `client_ip.rs` trusts forwarding headers only from configured proxy ranges | `client_ip.rs::bypassing_cloudflare_cannot_choose_the_address`<br />`client_ip.rs::configured_ranges_replace_the_defaults` | met |
+| **15.3.5** (L2) Variables have the right type and comparisons are strict | Rust static types and `serde`; constant-time comparison for secrets | `security_flow_tests.rs::empty_and_malformed_bodies_are_refused_as_input` | met |
+| **15.3.6** (L2) JavaScript avoids prototype pollution | TypeScript app; no deep merge of untrusted objects was found | none | met, untested |
+| **15.3.7** (L2) HTTP parameter pollution is handled | `serde_urlencoded` rejects a repeated field of a struct; one source per parameter | none | met, untested |
+
+## V16 Security logging and error handling
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **16.1.1** (L2) A logging inventory exists | `operations/privacy.mdx` ("Audit log"), `contracts/webhooks/` and the audit key list in `crates/common/src/audit.rs`; no inventory by layer | none | partial |
+| **16.2.1** (L2) Log entries carry when, where, who and what | Audit events carry actor, target, request id and result; request logs carry a request id and the route | `handlers/audit_context_tests.rs::console_user_writes_and_views_carry_the_request_and_no_email`<br />`security_headers.rs::request_log_line_has_request_id_pattern_and_no_query` | met |
+| **16.2.2** (L2) Log time sources are synchronized and UTC | Timestamps are `chrono::Utc` and database `NOW()`; clock sync is the host's | none | met, untested |
+| **16.2.3** (L2) Logs go only to documented destinations | stdout, the audit table and configured log streams (`operations/privacy.mdx`) | none | met, untested |
+| **16.2.4** (L2) Logs use a common format | JSON logs when `LOG_FORMAT=json`, the container default | none | met, untested |
+| **16.2.5** (L2) Logging follows data protection levels | `redact` keeps a hash or masked form of emails and phones; query strings and token paths are removed from request logs | `common/src/redact.rs::redact_is_stable_short_and_hides_the_value`<br />`security_headers.rs::token_paths_are_redacted_before_logging` | met |
+| **16.3.1** (L2) Authentication operations are logged | Login attempts and audit events record success and failure, lockouts and factor failures | `handlers/lockout_tests.rs::identifier_lockout_fires_once_per_level_on_login_and_the_legacy_book_stays_empty` | met |
+| **16.3.2** (L2) Failed authorization is logged | Refusals in sensitive areas are audited (SSO logout, setup links, step-up); generic 403s from role checks are not all recorded | `handlers/sso_saml_tests/slo.rs::the_refusal_audit_is_written_once_a_minute_per_org_and_reason` | partial |
+| **16.3.3** (L2) Security events and bypass attempts are logged | Protection trips, spray detection, replay and forged-request refusals are audited | `handlers/protection_alert_tests.rs::locking_an_account_raises_account_locked_and_emails_the_holder`<br />`handlers/sso_saml_tests.rs::a_replayed_assertion_is_refused_and_audited_by_hash` | met |
+| **16.3.4** (L2) Unexpected errors and control failures are logged | `tracing::error!` on internal errors in `crates/api/src/error.rs`; backend TLS failures are not singled out | none | met, untested |
+| **16.4.1** (L2) Log injection is prevented | Structured JSON logs; request ids must be UUIDs; header text has no line breaks | `security_headers.rs::non_uuid_request_id_is_replaced`<br />`common/src/html.rs::header_text_has_no_line_breaks` | met |
+| **16.4.2** (L2) Logs are protected from change | The audit table refuses update and delete inside the retention floor and each row hashes the one before; the chain is an unkeyed SHA-256, so someone who can write the database can recompute it | `storage/tests/audit_append_only.rs::a_recent_row_cannot_be_updated_or_deleted`<br />`storage/tests/audit_v2.rs::verify_chain_detects_a_tampered_row_and_a_deleted_row` | partial |
+| **16.4.3** (L2) Logs are sent to a separate system | Log streams to Datadog, Splunk or an HTTPS sink with a checkpoint and catch-up | `log_stream_worker_tests.rs::outage_catches_up_in_order`<br />`log_stream_worker_tests.rs::checkpoint_moves_only_after_2xx` | met |
+| **16.5.1** (L2) Errors give a generic message | A 500 carries fixed text; causes stay in the log | `error.rs::internal_is_fixed_text`<br />`error.rs::storage_error_is_redacted` | met |
+| **16.5.2** (L2) The service degrades safely when a dependency fails | Counters fall back to in-process limits; protection fails open only where it must | `handlers/protection_tests.rs::cache_down_fails_open`<br />`ratelimit.rs::without_a_cache_the_process_still_limits` | met |
+| **16.5.3** (L2) Failures do not open access | Code verification, password change, SLO and recovery fail closed without the cache | `auth/src/email_otp.rs::verify_otp_fails_closed_without_usable_cache`<br />`handlers/session_revoke_on_change_tests.rs::password_change_fails_closed_without_a_cache` | met |
+
+## V17 WebRTC
+
+Lullaby has no WebRTC component: it runs no TURN server, media server or signaling server. Every requirement in this chapter is not applicable.
+
+| Requirement | Lullaby control | Test | Status |
+|---|---|---|---|
+| **17.1.1** (L2) TURN service address restrictions | N/A: no WebRTC | none | N/A |
+| **17.2.1** (L2) DTLS key management | N/A: no WebRTC | none | N/A |
+| **17.2.2** (L2) DTLS cipher suites | N/A: no WebRTC | none | N/A |
+| **17.2.3** (L2) SRTP authentication checks | N/A: no WebRTC | none | N/A |
+| **17.2.4** (L2) Malformed SRTP handling | N/A: no WebRTC | none | N/A |
+| **17.3.1** (L2) Signaling flood resilience | N/A: no WebRTC | none | N/A |
+| **17.3.2** (L2) Malformed signaling handling | N/A: no WebRTC | none | N/A |
+
