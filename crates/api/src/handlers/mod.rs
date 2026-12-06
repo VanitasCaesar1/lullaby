@@ -25,6 +25,8 @@ pub mod client_auth;
 #[cfg(test)]
 mod client_session_policy_tests;
 pub mod clients;
+#[cfg(test)]
+mod code_replay_tests;
 pub mod coded_error;
 pub mod consents;
 pub mod console_audit;

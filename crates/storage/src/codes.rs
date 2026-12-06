@@ -1,6 +1,9 @@
 use lullaby_common::{sha256_hex, AuthorizationCode, Error, Result};
 use sqlx::{PgConnection, PgPool};
 
+/// How long a used code is remembered, so a replay within it revokes what the first exchange issued.
+pub const USED_CODE_RETENTION_MINUTES: i64 = 10;
+
 pub struct CodeStore {
     pool: PgPool,
 }
@@ -60,13 +63,21 @@ impl CodeStore {
     /// Missing, already-used and expired codes all return `None`. The returned
     /// code reflects the post-claim row (`used == true`). Expired rows are left
     /// for `cleanup_expired`.
-    pub async fn consume(&self, code: &str) -> Result<Option<AuthorizationCode>> {
+    ///
+    /// The claim records `session_id`, the session the exchange creates, and the time, so a later
+    /// presentation of the same code can revoke that session ([`Self::replayed_session`]).
+    pub async fn consume(
+        &self,
+        code: &str,
+        session_id: uuid::Uuid,
+    ) -> Result<Option<AuthorizationCode>> {
         let row = sqlx::query_as::<_, CodeRow>(&format!(
-            "UPDATE authorization_codes SET used = TRUE \
+            "UPDATE authorization_codes SET used = TRUE, session_id = $2, consumed_at = NOW() \
              WHERE code = $1 AND used = FALSE AND expires_at > NOW() \
              RETURNING {CODE_COLUMNS}"
         ))
         .bind(sha256_hex(code))
+        .bind(session_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| Error::Storage(format!("Failed to consume auth code: {}", e)))?;
@@ -75,6 +86,20 @@ impl CodeStore {
             tracing::debug!("Authorization code consumed");
         }
         Ok(row.map(|r| r.into_code(code)))
+    }
+
+    /// The session created by the exchange that used `code`, while its marker is kept
+    /// ([`USED_CODE_RETENTION_MINUTES`]). `None` for a code that is unknown, unused or too old.
+    pub async fn replayed_session(&self, code: &str) -> Result<Option<(uuid::Uuid, uuid::Uuid)>> {
+        sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid)>(&format!(
+            "SELECT user_id, session_id FROM authorization_codes \
+             WHERE code = $1 AND used = TRUE AND session_id IS NOT NULL \
+             AND consumed_at > NOW() - INTERVAL '{USED_CODE_RETENTION_MINUTES} minutes'"
+        ))
+        .bind(sha256_hex(code))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| Error::Storage(format!("Failed to look up a used auth code: {e}")))
     }
 
     pub async fn get(&self, code: &str) -> Result<Option<AuthorizationCode>> {
@@ -102,15 +127,18 @@ impl CodeStore {
         Ok(())
     }
 
-    /// Delete expired and used authorization codes
+    /// Delete expired authorization codes, and used ones once their replay marker has aged out
+    /// ([`USED_CODE_RETENTION_MINUTES`] after the exchange).
     pub async fn cleanup_expired(&self) -> Result<usize> {
-        let now = chrono::Utc::now();
-        let result =
-            sqlx::query("DELETE FROM authorization_codes WHERE used = TRUE OR expires_at < $1")
-                .bind(now)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to cleanup auth codes: {}", e)))?;
+        let result = sqlx::query(&format!(
+            "DELETE FROM authorization_codes WHERE \
+             (used = FALSE AND expires_at < NOW()) OR \
+             (used = TRUE AND COALESCE(consumed_at, created_at) \
+                < NOW() - INTERVAL '{USED_CODE_RETENTION_MINUTES} minutes')"
+        ))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| Error::Storage(format!("Failed to cleanup auth codes: {}", e)))?;
         Ok(result.rows_affected() as usize)
     }
 }

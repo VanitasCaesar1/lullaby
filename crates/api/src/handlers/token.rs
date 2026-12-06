@@ -149,6 +149,49 @@ pub async fn token(
     }
 }
 
+/// Revoke the session (and its family) that the first exchange of a replayed `code` created, so its
+/// refresh token stops working and its access tokens introspect as inactive. Does nothing for a
+/// code that is unknown, expired, or whose first exchange failed before it made a session.
+async fn revoke_for_replayed_code(state: &AppState, code: &str) {
+    let (user_id, session_id) = match state.storage.codes().replayed_session(code).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::error!("Failed to look up a replayed code: {}", e);
+            return;
+        }
+    };
+    let sessions = state.storage.sessions();
+    let family_id = match sessions.get(session_id).await {
+        Ok(Some(session)) => session.family_id,
+        _ => None,
+    };
+    let revoked = match sessions.revoke_session(session_id).await {
+        Ok(revoked) => revoked,
+        Err(e) => {
+            tracing::error!(session_id = %session_id, "Failed to revoke the session of a replayed code: {}", e);
+            return;
+        }
+    };
+    if let Some(family_id) = family_id {
+        if let Err(e) = sessions.revoke_family(family_id).await {
+            tracing::error!(family_id = %family_id, "Failed to revoke the family of a replayed code: {}", e);
+        }
+    }
+    if !revoked {
+        return;
+    }
+    tracing::warn!(
+        session_id = %session_id,
+        "Authorization code replayed at the token endpoint, session revoked"
+    );
+    let audit = lullaby_common::AuditLog::new(user_id, lullaby_common::AuditAction::TokenRevoked)
+        .with_details(&format!(
+            "grant: authorization_code replayed, session_id: {session_id}"
+        ));
+    let _ = state.storage.audit().record_audit(&audit).await;
+}
+
 async fn handle_authorization_code(
     state: &AppState,
     headers: &HeaderMap,
@@ -163,11 +206,15 @@ async fn handle_authorization_code(
         )
     })?;
 
+    // The session this exchange creates. The claim records it on the code, so a replay of the code
+    // can revoke it.
+    let session_id = uuid::Uuid::new_v4();
+
     // Consume authorization code (one-time use)
-    let auth_code = state
+    let consumed = state
         .storage
         .codes()
-        .consume(code)
+        .consume(code, session_id)
         .await
         .map_err(|e| {
             tracing::error!("Failed to consume code: {}", e);
@@ -176,14 +223,17 @@ async fn handle_authorization_code(
                 "server_error",
                 Some("Internal error"),
             )
-        })?
-        .ok_or_else(|| {
-            token_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                Some("Invalid or expired authorization code"),
-            )
         })?;
+    let Some(auth_code) = consumed else {
+        // A code that was already used leaked (RFC 6749 section 4.1.2): end what its first exchange
+        // issued. The answer is the same as for any other bad code.
+        revoke_for_replayed_code(state, code).await;
+        return Err(token_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+            Some("Invalid or expired authorization code"),
+        ));
+    };
 
     // Validate client
     let (client_id, client_secret) = extract_client_credentials(headers, req)?;
@@ -350,7 +400,6 @@ async fn handle_authorization_code(
     let phone_ref = user.phone.as_deref();
 
     // Resolve RBAC claims (global roles + org permissions if applicable)
-    let session_id = uuid::Uuid::new_v4();
     // A code from an SSO sign-in carries its binding: the session it starts is bound to the
     // same org, and its claims are the bound claims.
     let binding = SessionBinding::for_new_session(session_id, auth_code.sso_org_id);

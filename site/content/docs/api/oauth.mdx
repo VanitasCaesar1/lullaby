@@ -112,6 +112,15 @@ code_verifier=original_verifier
 }
 ```
 
+### Authorization codes are single use
+
+A code can be exchanged once. A second exchange of the same code answers `400 invalid_grant`, the
+same as for any other bad code. Because a code used twice has leaked, the second attempt also
+revokes the session the first exchange created: its refresh token stops working and its access
+tokens introspect as `active: false`. The server remembers a used code for ten minutes after the
+exchange; the replay is recorded in the audit log as `Token.Revoked`. A code that expired unused is
+just `invalid_grant`.
+
 ---
 
 ## Token Introspection
