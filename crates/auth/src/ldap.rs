@@ -140,6 +140,12 @@ impl LdapService {
         login: &str,
         password: &str,
     ) -> Result<LdapIdentity, LdapError> {
+        // A simple bind with a name and an empty password is an unauthenticated bind
+        // (RFC 4513 §5.1.2): many directories answer it with success, which would sign
+        // anyone in as any account. Refuse it before the directory is asked.
+        if password.is_empty() {
+            return Err(LdapError::InvalidCredentials);
+        }
         let mut ldap = self.connect_and_bind_service().await?;
 
         // Step 1: find the user's DN
@@ -406,4 +412,56 @@ fn escape_ldap_filter(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service(url: &str) -> LdapService {
+        LdapService::new(LdapConfig {
+            enabled: true,
+            url: url.into(),
+            base_dn: "dc=example,dc=org".into(),
+            bind_dn: "cn=service,dc=example,dc=org".into(),
+            bind_password: "service-secret".into(),
+            user_search_base: "ou=people,dc=example,dc=org".into(),
+            user_search_filter: "(mail={login})".into(),
+            attr_email: "mail".into(),
+            attr_display_name: "displayName".into(),
+            attr_first_name: "givenName".into(),
+            attr_last_name: "sn".into(),
+            attr_employee_id: "employeeNumber".into(),
+            group_search_base: String::new(),
+            group_search_filter: String::new(),
+            attr_group_name: "cn".into(),
+            role_mappings: HashMap::new(),
+            pool: LdapPoolConfig {
+                min_connections: 1,
+                max_connections: 1,
+                connection_timeout_secs: 1,
+                idle_timeout_secs: 1,
+            },
+            tls: LdapTlsConfig {
+                danger_accept_invalid_certs: false,
+                ca_cert_path: String::new(),
+            },
+        })
+        .expect("enabled config")
+    }
+
+    #[tokio::test]
+    async fn an_empty_password_is_refused_before_the_directory_is_asked() {
+        // Nothing listens on port 1: a request that reached the directory would fail as a
+        // connection error, so `InvalidCredentials` shows the guard answered first.
+        let ldap = service("ldap://127.0.0.1:1");
+        assert!(matches!(
+            ldap.authenticate("someone@example.org", "").await,
+            Err(LdapError::InvalidCredentials)
+        ));
+        assert!(matches!(
+            ldap.authenticate("someone@example.org", "a password").await,
+            Err(LdapError::Connection(_))
+        ));
+    }
 }
