@@ -1,0 +1,211 @@
+---
+title: "Backup and restore"
+description: "What to back up, what you can lose, and a restore drill that proves the backup works."
+---
+
+Lullaby keeps its state in PostgreSQL. The cache holds short-lived data only. A backup is the database plus the
+secrets that open it. This page says what to copy, how to restore it and how to check the result. Run the drill on a
+schedule: a backup you have not restored is a guess.
+
+## What to back up
+
+| What | Why | Where it lives |
+|---|---|---|
+| PostgreSQL | Accounts, credentials, sessions, refresh tokens, clients, organizations, the audit log and its chain, incidents, branding files, sealed signing keys, saved email and SMS providers | `DATABASE_URL` |
+| `SECRETS_MASTER_KEYS` | Opens every sealed column. Without it TOTP secrets, backup codes, webhook and SSO secrets, log-stream secrets, saved provider secrets and the signing keys cannot be read | Your secret store, never the database |
+| The rest of the environment | `PROTECTION_KEY`, `JWT_SECRET` and `RSA_PRIVATE_KEY` if you set them, `UPSTREAM_SECRET_*`, the secrets that `secret_env` keys name, provider secrets set in the environment | Your secret store |
+| `config.toml` | Server, security, branding defaults, `[[clients]]`, `[webauthn]` | The file `LULLABY_CONFIG` names (`/app/config.toml` in the image) |
+| The keys directory | Only if no signing key is in the database: the files `KEYS_PATH` points to (`/app/keys` in the image) | A volume |
+
+Store the master key apart from the database backup. A dump with its key beside it is a plaintext copy of every
+secret. A dump without the key is not restorable: the server refuses to start on a public bind when it cannot open
+the active signing key (see [Key rotation](./key-rotation.mdx#master-key)).
+
+Things that do not need a separate backup:
+
+- **Uploaded branding files.** Logos, icons, background images and fonts are stored in the database
+  (`branding_assets`, `crates/storage/src/branding.rs`), so `pg_dump` has them.
+- **Client secrets, API keys, management keys and SCIM tokens.** Lullaby stores only their hashes. They are in the
+  dump, and no key is needed to use them after a restore. Nobody can read them back, so a lost one is rotated, not
+  restored.
+- **The audit chain.** It is in the database (`audit_logs`, `audit_chain_head`).
+
+## Database backup
+
+### Dump
+
+A logical dump is the simplest backup. Take it with the custom format so `pg_restore` can restore selectively:
+
+```bash
+pg_dump --format=custom --file=lullaby-$(date +%F).dump "$DATABASE_URL"
+```
+
+With the example stack (`deploy/docker-compose.yml`, service `postgres`, user and database `lullaby`):
+
+```bash
+docker compose -f deploy/docker-compose.yml exec -T postgres \
+  pg_dump -U lullaby -d lullaby --format=custom > lullaby-$(date +%F).dump
+```
+
+A dump is a snapshot. Everything after it is lost on restore.
+
+### WAL archiving and point-in-time recovery
+
+For a recovery point of minutes rather than a day, use PostgreSQL's own continuous archiving: set `archive_mode` and
+`archive_command` on the server, take base backups with `pg_basebackup`, and restore to a moment with
+`recovery_target_time`. Lullaby needs nothing special for this. See the PostgreSQL manual, "Continuous Archiving and
+Point-in-Time Recovery (PITR)". Managed PostgreSQL services offer the same as a setting.
+
+### The example stack's volumes
+
+The example stack's `postgres-data` volume is the database. A copy of the volume taken while PostgreSQL runs is not a
+safe backup. Use a dump or `pg_basebackup`.
+
+## What the cache holds
+
+The cache (Redis or Dragonfly) is not backed up. Production refuses to start without one, but it holds nothing you
+cannot lose. What lives where:
+
+| In PostgreSQL (survives a cache wipe) | In the cache (lost if it is wiped) |
+|---|---|
+| Accounts, credentials, passkeys, factors | Rate-limit counters (`rl:*`) |
+| Sessions and refresh tokens (`sessions`, `tokens`) | Abuse-protection counters (`prot:*`) |
+| Step-up proofs (`step_up_proofs`) | Pending email and SMS sign-in codes and their wrong-attempt counters |
+| Account lockouts (`account_lockouts`) | Pending email sign-ups that have not finished |
+| Passkey ceremony state (`temp_data`) | SAML assertion and logout-request replay claims |
+| Audit log, incidents, retention state | Some per-address throttles and alert de-duplication keys |
+
+If the cache is wiped or replaced:
+
+- People in the middle of a code sign-in request a new code. People in the middle of an email sign-up start again.
+- Rate-limit and abuse counters start at zero, so an attacker gets a fresh budget for up to one window. Lockouts are
+  in PostgreSQL and stay.
+- Replay protection for SAML assertions starts empty, so an assertion captured before the wipe could be replayed
+  until it expires on its own. If you suspect that, avoid wiping the cache during an incident.
+- Signed-in people stay signed in.
+
+While the cache is unreachable the server keeps running: rate limits count in the process, but features that must
+store a code or a replay claim answer an error instead (a code send fails, a SAML sign-in answers `503`).
+`GET /health/detailed` reports `components.cache.status` as `unavailable`, and `/metrics` has
+`lullaby_cache_available 0`.
+
+## Decide your recovery point and recovery time
+
+These are your decisions. Lullaby does not set them, and the right numbers depend on what a lost hour costs you.
+
+- **Recovery point (how much you can lose).** After a restore, everything written since the backup is gone: accounts
+  created, passwords and factors changed, sessions started, audit events recorded. A daily dump allows a day of loss.
+  WAL archiving allows minutes. Ask what a day of lost sign-ups and password changes would cost your users and your
+  audit duties.
+- **Recovery time (how long you are down).** It is the time to provision a database, restore it and start Lullaby.
+  Restore time grows with the database. Measure it in the drill below and write the number down.
+- **Where copies live.** At least one copy off the machine and in another failure domain. Test that you can read it.
+- **Who holds the master key.** At least two people, so one lost laptop is not the end of your encrypted columns.
+
+## Restore drill
+
+Run this against a scratch environment, never against production. The drill proves four things: the dump restores, the
+master key opens it, people can sign in, and the audit chain and signing keys came back intact.
+
+Before you start, record two values from production so you have something to compare with (the console's **Audit
+logs** page, **Verify chain**, shows the first; **Signing keys** shows the second):
+
+- `last_hash` from `GET /admin/audit/verify`
+- the `kid` of every key in `GET /admin/signing-keys`, or the output of `curl -s https://id.example.com/.well-known/jwks.json`
+
+### 1. Restore the database into an empty scratch database
+
+```bash
+createdb lullaby_drill
+pg_restore --no-owner --dbname=lullaby_drill lullaby-2026-12-06.dump
+```
+
+The dump includes `_sqlx_migrations`, so the server sees which migrations are applied. Run the same image version the
+dump came from, or a newer one: it applies the newer migrations at boot (see
+[Database and migrations](../reference/database.mdx)). Do not run an older image against a newer schema.
+
+### 2. Cut off everything that talks to the outside
+
+A restored database is a live copy, and Lullaby has no read-only or drill mode. **Gap.** The server will start its
+workers on the copy: webhook deliveries, log streams, erasure and retention jobs, SCIM and, if enabled, the OpenFGA
+mirror. A provider saved in the console wins over the environment, so the copy would also send real email and SMS.
+In the scratch database only, before the first start:
+
+```sql
+UPDATE webhooks SET enabled = false;
+UPDATE log_streams SET status = 'disabled';
+DELETE FROM messaging_providers;
+```
+
+Leave `[openfga]` off in the scratch `config.toml`, and bind to `127.0.0.1` (`HOST=127.0.0.1`) so the production
+checks that need a public origin do not apply.
+
+### 3. Start Lullaby against the copy
+
+Give it the scratch `DATABASE_URL`, an empty scratch cache (`REDIS_URL`), the backed-up `config.toml` and the
+**backed-up** `SECRETS_MASTER_KEYS`. Using the real backed-up value is the point: it proves the key you saved opens the
+data.
+
+```bash
+DATABASE_URL=postgres://localhost/lullaby_drill \
+REDIS_URL=redis://localhost:6379 \
+HOST=127.0.0.1 PORT=3005 \
+EMAIL_PROVIDER=log SMS_PROVIDER=log \
+lullaby
+```
+
+Set `SECRETS_MASTER_KEYS` and the rest of the environment from your secret store. Do not print them.
+
+### 4. Check that it worked
+
+1. **Health.** `curl -s http://127.0.0.1:3005/health/detailed` answers `"status": "healthy"` with
+   `components.database.status` `up`. `components.cache.status` is `up` for the scratch cache.
+2. **The master key.** The console's **Secrets** page (`GET /admin/secrets/status`) says encryption is on and lists
+   every `kid` of your list. The server also refuses to start on a public bind when it cannot open the active signing
+   key, so a start that succeeds is already a good sign.
+3. **Sign-in.** Sign in as a test account through the hosted page. An account with an authenticator app confirms that
+   TOTP secrets open. Sign in to the console with an Owner and open **Users**.
+4. **The audit chain.** Open **Audit logs** and choose **Verify chain** with no date range, or call
+   `GET /admin/audit/verify`. You want `"ok": true`, `"head_matches": true` and a `last_hash` equal to the one you
+   recorded (or later, if you took the backup after recording it). A `first_break` names the row and the reason
+   (`hash_mismatch`, `chain_broken`, `head_mismatch`). `unchained` counts older rows written before the chain
+   existed; they are not verified. If `truncated` is true, the log is longer than 2,000,000 chained rows: narrow the
+   window.
+5. **Signing keys.** `curl -s http://127.0.0.1:3005/.well-known/jwks.json` lists the keys. They should match the
+   `kid`s you recorded, with one exception: a pending key whose time has come is promoted, and a retired key past its
+   window is wiped, within a minute of start (the promotion task). So a backup that is older than a rotation shows the
+   keys as they were then, advanced by the clock.
+6. **A token round trip.** Sign in, call `GET /userinfo` or your own API with the access token, and refresh it.
+
+### 5. Write down the result
+
+Record the date, the backup you restored, the time each step took (that is your measured recovery time) and anything
+that failed. Then drop the scratch database and stop the scratch server.
+
+## Restoring production
+
+The drill's steps, with these changes:
+
+1. Stop every Lullaby instance first, so nothing writes while you restore.
+2. Restore into a fresh database, point `DATABASE_URL` at it and start one instance. Start the rest after the checks
+   pass. Keep the old database until you are sure.
+3. Use a fresh or flushed cache. Stale counters from the old one are harmless, but stale replay claims and pending
+   codes are of no use.
+4. Run checks 1 to 6 above against production.
+5. Then **repeat every security action taken since the backup**, because the restore undid it:
+   - sessions and tokens that were revoked are valid again, and suspended accounts are active again;
+   - a rotated client secret, API key, SCIM token or management key reverts to the one in the backup, and a revoked
+     one is live again;
+   - a signing key you revoked is back in the table, still sealed. Revoke it again
+     ([Key rotation](./key-rotation.mdx#signing-keys));
+   - factors people removed or added come back as they were.
+6. People who signed up or changed a password after the backup have to do it again. Tell them.
+
+## What the server does when a restore is wrong
+
+- A dump taken with a different master key than the one you hold: the server cannot open the signing key and refuses
+  to start on a public bind. Rows that fail to open are skipped with a warning, never trusted. Do not delete them; find
+  the right key.
+- The `signing_keys` table is empty after the restore and `DEPLOYMENT_NAME` is `production`: the server refuses to
+  start rather than generate a new key and change every `kid` verifiers have cached. Import the old key with
+  `RSA_PRIVATE_KEY`, or restore the table.
