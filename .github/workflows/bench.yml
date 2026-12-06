@@ -1,0 +1,141 @@
+name: Benchmark
+
+# Builds two refs in release mode in one job and runs scripts/bench.sh against each on the same runner, with
+# the server pinned to two CPUs and a fresh database each time. Compare the two result sets of one run only:
+# runners differ from one run to the next (site/content/docs/contributing/benchmarks.mdx).
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: 'Ref to measure as the baseline (branch, tag or commit)'
+        default: main
+      head_ref:
+        description: 'Ref to compare against it (empty means the ref this run was started on)'
+        default: ''
+      duration:
+        description: 'Seconds measured per scenario'
+        default: '20'
+  push:
+    branches: ['perf/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # oha: a pinned release, checksum-checked (the digest GitHub lists for the v1.16.0 asset oha-linux-amd64).
+  OHA_VERSION: 1.16.0
+  OHA_SHA256: 620bb9e16fb53eabc9a3fc45f88bdb41fefa3fee5c05e75892011ce320391716
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lullaby_test_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.base_ref || 'main' }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.head_ref || github.sha }}
+          path: head
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      # samael (SAML) links libxmlsec1 and generates its bindings with bindgen. The rest runs the bench: Redis
+      # for the server, psql for the dataset, nginx for the per-request client address, jq for the results.
+      - name: Install build and bench tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxml2-dev libxmlsec1-dev libclang-dev clang
+          sudo apt-get install -y --no-install-recommends redis-server postgresql-client jq nginx
+          # The packages start their own Redis and nginx; the bench starts private ones.
+          sudo systemctl stop nginx redis-server || true
+      - name: Install oha
+        run: |
+          curl -fsSLo oha "https://github.com/hatoo/oha/releases/download/v${OHA_VERSION}/oha-linux-amd64"
+          echo "${OHA_SHA256}  oha" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin" && install -m 0755 oha "$HOME/.local/bin/oha"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            base
+            head
+      - name: Build the base
+        working-directory: base
+        run: cargo build --release -p lullaby-api --bin lullaby
+      - name: Build the head
+        working-directory: head
+        run: cargo build --release -p lullaby-api --bin lullaby
+      # Four CPUs: 0 and 1 for the server, 2 for Postgres (its container) and the private Redis, 3 for nginx
+      # and oha. taskset pins the server, Redis, nginx and oha (scripts/bench.sh); Docker pins Postgres.
+      - name: Pin Postgres to CPU 2
+        run: |
+          test "$(nproc)" -ge 4 || { echo "::error::the bench needs a runner with 4 CPUs"; exit 1; }
+          docker ps -q --filter ancestor=postgres:16 | xargs -r -I{} docker update --cpuset-cpus 2 {}
+      # The head's copy of the bench scripts runs both builds, so a base that predates them can be measured.
+      - name: Benchmark the base
+        env:
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+          BENCH_DURATION: ${{ inputs.duration || '20' }}
+        run: |
+          mkdir -p results/base
+          LULLABY_BIN="$PWD/base/target/release/lullaby" \
+          BENCH_STATIC_DIR="$PWD/base/static" \
+          BENCH_DATABASE_URL=postgres://postgres:postgres@localhost:5432/lullaby_test_bench_base \
+          BENCH_LABEL="$BASE_REF" \
+          BENCH_SHA="$(git -C base rev-parse HEAD)" \
+          BENCH_OUT="$PWD/results/base/bench-results.json" \
+            head/scripts/bench.sh
+      - name: Benchmark the head
+        env:
+          HEAD_REF: ${{ inputs.head_ref || github.ref_name }}
+          BENCH_DURATION: ${{ inputs.duration || '20' }}
+        run: |
+          mkdir -p results/head
+          LULLABY_BIN="$PWD/head/target/release/lullaby" \
+          BENCH_STATIC_DIR="$PWD/head/static" \
+          BENCH_DATABASE_URL=postgres://postgres:postgres@localhost:5432/lullaby_test_bench_head \
+          BENCH_LABEL="$HEAD_REF" \
+          BENCH_SHA="$(git -C head rev-parse HEAD)" \
+          BENCH_OUT="$PWD/results/head/bench-results.json" \
+            head/scripts/bench.sh
+      - name: Compare
+        if: always()
+        run: |
+          if [ -f results/base/bench-results.json ] && [ -f results/head/bench-results.json ]; then
+            head/scripts/bench-compare.sh results/base/bench-results.json results/head/bench-results.json \
+              | tee results/comparison.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No comparison: a benchmark did not produce results. See the steps above and the server logs in the artifact." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: bench-results
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30

@@ -3,6 +3,7 @@
   "pages": [
     "development",
     "rust-rules",
-    "security-testing"
+    "security-testing",
+    "benchmarks"
   ]
 }
