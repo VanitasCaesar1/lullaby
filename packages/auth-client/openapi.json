@@ -6156,7 +6156,7 @@
           "Tokens"
         ],
         "summary": "POST /refresh — Rotate refresh token and issue new access token.",
-        "description": "The refresh token is claimed first, atomically, by\n`SessionStore::rotate_refresh` (one transaction, row lock, spent-token\nrecord):\n- A session rotates unless its OAuth client's `rotate_refresh_tokens` is off;\n  each rotating refresh token can only be used once\n- Reuse of a spent token revokes the whole token family\n  (all sessions sharing the `family_id`)\n- This detects token theft: if attacker and user both try to refresh,\n  the second attempt triggers family revocation\n\nBecause the claim happens before the user lookup and access-token mint, a\nfailure after the claim (DB error, signing error) leaves the old token\nspent; the client must re-authenticate. Sessions of non-rotating clients are\nunaffected: their token is unchanged.",
+        "description": "The refresh token is claimed first, atomically, by\n`SessionStore::rotate_refresh` (one transaction, row lock, spent-token\nrecord):\n- A session rotates unless its OAuth client's `rotate_refresh_tokens` is off;\n  each rotating refresh token can only be used once\n- Reuse of a spent token revokes the whole token family\n  (all sessions sharing the `family_id`)\n- This detects token theft: if attacker and user both try to refresh,\n  the second attempt triggers family revocation\n\nA refresh token issued to a confidential client is refused here with `invalid_client`\n(before the claim, so the token is not spent): such a token is redeemed only at `/token`,\nwith that client's authentication. Public clients, and sessions with no client (the hosted\nsign-in), refresh here as before.\n\nBecause the claim happens before the user lookup and access-token mint, a\nfailure after the claim (DB error, signing error) leaves the old token\nspent; the client must re-authenticate. Sessions of non-rotating clients are\nunaffected: their token is unchanged.",
         "operationId": "refresh",
         "requestBody": {
           "content": {
@@ -6175,6 +6175,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
