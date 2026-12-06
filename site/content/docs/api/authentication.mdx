@@ -83,7 +83,9 @@ Finish with `POST /login/mfa` (`{mfa_token, code, method: "totp" | "backup", tru
 `enrollment_required: true` the account has no second factor and the policy requires one: the `mfa_token` then only
 opens the enrolment routes. A starting password set by an administrator answers a password-change token instead of
 tokens (`POST /login/password-change`). Wrong credentials are `401`; a locked account is `403 account_locked` with `retry_after` (seconds to wait) and a `Retry-After` header;
-a suspended one `403 account_suspended`.
+a suspended one `403 account_suspended`, and a deleted or merged one `401 account_inactive`. Every sign-in route
+refuses such an account before any session or token exists: the code grant at `/token` answers `invalid_grant`, and the
+browser social callback goes back with `error=access_denied`.
 
 ## Passkey
 

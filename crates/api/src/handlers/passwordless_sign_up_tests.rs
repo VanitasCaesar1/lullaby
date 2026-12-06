@@ -477,3 +477,71 @@ async fn the_public_sign_in_experience_says_when_to_offer_sso_and_sign_up() {
     }
     store.update(&original, None).await.unwrap();
 }
+
+/// A code mailed while the account was active opens nothing once it is suspended or retired: no
+/// tokens and no session row (the shared `complete_email_login`, so the magic link too).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_email_code_gives_a_suspended_or_retired_account_no_tokens() {
+    let Some(h) = harness().await else { return };
+    let client = h.client(false).await;
+
+    for (status, http, code) in [
+        (
+            UserStatus::Suspended,
+            StatusCode::FORBIDDEN,
+            "account_suspended",
+        ),
+        (
+            UserStatus::Deleted,
+            StatusCode::UNAUTHORIZED,
+            "account_inactive",
+        ),
+    ] {
+        let mut user = make_user(&h.state, UserStatus::Active, UserRole::User).await;
+        user.email = address();
+        user.email_verified = true;
+        h.state.storage.users().update(&user).await.unwrap();
+
+        let res = h
+            .post(
+                "/email/otp/send",
+                json!({ "email": user.email, "client_id": client }),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+        let mail = h.stub.last_code().expect("a code was mailed");
+
+        h.state
+            .storage
+            .users()
+            .set_status(user.id, status)
+            .await
+            .unwrap();
+        let sessions = h
+            .state
+            .storage
+            .sessions()
+            .get_by_user(user.id)
+            .await
+            .unwrap();
+        assert!(sessions.is_empty());
+
+        let res = h
+            .post(
+                "/email/otp/verify",
+                json!({ "email": user.email, "code": mail, "client_id": client }),
+            )
+            .await;
+        assert_eq!(res.status, http, "{status:?}: {}", res.text());
+        assert_eq!(res.json()["error"], code, "{status:?}");
+        assert!(res.json().get("access_token").is_none());
+        let sessions = h
+            .state
+            .storage
+            .sessions()
+            .get_by_user(user.id)
+            .await
+            .unwrap();
+        assert!(sessions.is_empty(), "{status:?}: no session row");
+    }
+}

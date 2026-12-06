@@ -184,11 +184,9 @@ pub async fn social_token(
     // 2. Find or create the Lullaby account.
     let (user, is_new) = find_or_create_social_user(&state, provider, &identity, &headers).await?;
 
-    if user.status.is_retired() {
-        return Err(
-            ApiError::from_code(ErrorCode::AccountUnavailable, "Account is unavailable").into(),
-        );
-    }
+    // A suspended, deleted or merged account gets no tokens: 403 `account_suspended` or 401
+    // `account_inactive`, as on every other sign-in route.
+    let user = super::ensure_user_active(user)?;
 
     // 3. The organization that owns the account's email domain may require its own SSO.
     require_org_sign_in(&state, &user, SignInMethod::Social).await?;
@@ -259,6 +257,8 @@ pub(crate) async fn issue_social_session(
     app_source: Option<&str>,
     is_new: bool,
 ) -> Result<IssuedSocialSession, ApiError> {
+    // The callers check too; this is the backstop for any that forgets.
+    super::ensure_user_active(user.clone())?;
     let lullaby_claims = super::claims::build_lullaby_claims_for_session(
         state,
         &crate::handlers::claims::ClaimsRequest::new(
@@ -1249,6 +1249,21 @@ pub(crate) async fn complete_social_web_login(
     downstream_state: Option<&str>,
 ) -> Result<Response, ApiError> {
     let sep = if redirect_uri.contains('?') { '&' } else { '?' };
+
+    // A suspended, deleted or merged account gets no code. The browser goes back with the OIDC
+    // `access_denied` error, as for an organization policy refusal below.
+    if let Err(refusal) = super::ensure_user_active(user.clone()) {
+        let mut url = format!(
+            "{redirect_uri}{sep}error=access_denied&error_description={}",
+            urlencoding::encode(refusal.message())
+        );
+        if let Some(s) = downstream_state {
+            url.push_str("&state=");
+            url.push_str(&urlencoding::encode(s));
+        }
+        tracing::info!(user_id = %user.id, "Social web login refused: account is not active");
+        return Ok(Redirect::to(&url).into_response());
+    }
 
     // An organization that requires its own SSO does not accept a Google, Apple or upstream
     // sign-in for its domain. No page here can show it, so the browser goes back with the OIDC

@@ -261,6 +261,8 @@ pub async fn impersonate_user(
         .await
         .map_err(|_| ApiError::internal())?
         .ok_or_else(|| ApiError::from_code(ErrorCode::UserNotFound, "User not found"))?;
+    // A suspended, deleted or merged account gets no token, not even a read-only one.
+    let target = super::ensure_user_active(target)?;
 
     // Can't impersonate admins (privilege escalation prevention).
     //
@@ -814,6 +816,30 @@ pub(crate) mod tests {
             try_impersonate(&app, &admin_token, plain.id).await,
             StatusCode::OK
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_suspended_or_retired_account_gets_no_impersonation_token() {
+        // DB-backed.
+        if test_database_url().is_none() {
+            return;
+        }
+        let state = test_state().await;
+        let app = app_for(state.clone()).await;
+        let admin = make_user(&state, UserStatus::Active, UserRole::SuperAdmin).await;
+        let (admin_token, _) = session_token(&state, &admin).await;
+        for (status, want) in [
+            (UserStatus::Suspended, StatusCode::FORBIDDEN),
+            (UserStatus::Deleted, StatusCode::UNAUTHORIZED),
+            (UserStatus::Merged, StatusCode::UNAUTHORIZED),
+        ] {
+            let target = make_user(&state, status, UserRole::User).await;
+            assert_eq!(
+                try_impersonate(&app, &admin_token, target.id).await,
+                want,
+                "{status:?}"
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

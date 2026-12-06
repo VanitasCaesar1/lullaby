@@ -341,6 +341,10 @@ async fn handle_authorization_code(
                 Some("User not found"),
             )
         })?;
+    // A suspended, deleted or merged account gets no tokens, even with a valid code
+    // (RFC 6749 section 5.2: `invalid_grant`).
+    let user = super::ensure_user_active(user)
+        .map_err(|e| token_error(StatusCode::BAD_REQUEST, "invalid_grant", Some(e.message())))?;
 
     // Generate tokens with full claims
     let phone_ref = user.phone.as_deref();
