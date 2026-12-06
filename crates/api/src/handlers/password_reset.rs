@@ -53,10 +53,10 @@ pub async fn initiate_password_reset(
     Json(req): Json<InitiateResetRequest>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    // At the SMS ceiling (a platform-wide hourly budget, 2,000 by default) a reset code is not
+    // At the SMS ceiling (a platform-wide hourly budget, `sms.hourly_ceiling`) a reset code is not
     // sent: 429 with `Retry-After`, before any lookup. It depends on no account.
-    if let Some(wait) = protection::sms_ceiling(&state).await {
-        return protection::ceiling_refusal(wait);
+    if let Some(refusal) = protection::sms_ceiling(&state).await {
+        return refusal.into_response();
     }
     initiate_password_reset_checked(state, headers, req)
         .await
@@ -86,6 +86,7 @@ async fn initiate_password_reset_checked(
     }
 
     // Many wrong codes for this number make the next send wait (S4); a send is never refused.
+    protection::check_sms_destination(&state, phone)?;
     protection::precheck_send(&state, Who::Identifier(phone)).await;
 
     // Same per-number SMS budget as /otp/send, so this route cannot be used to text a number
@@ -135,8 +136,8 @@ async fn initiate_password_reset_checked(
         );
     }
 
-    // Send OTP (counted against the platform's SMS budget)
-    protection::count_send(&state, protection::Send::ResetSms).await;
+    // Send OTP (the destination policy and the SMS budgets first)
+    protection::admit_sms(&state, phone).await?;
     let pending = state
         .sms_service
         .send_otp(

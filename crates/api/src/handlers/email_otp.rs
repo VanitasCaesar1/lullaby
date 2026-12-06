@@ -163,7 +163,7 @@ pub async fn email_otp_send(
     let name = user.as_ref().and_then(|u| u.name.clone());
 
     // Send OTP
-    protection::count_send(&state, protection::Send::Email).await;
+    protection::count_email_send(&state).await;
     match state
         .email_otp_service
         .send_otp_in(

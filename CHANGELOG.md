@@ -59,6 +59,14 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 Changes to how a flow behaves, with no switch (before 1.0 they ship without one; see
 [the compatibility promise](site/content/docs/reference/compatibility.mdx)).
 
+- **SMS pumping, security:** the SMS hourly ceiling now refuses. A code send past `[sms] hourly_ceiling` (default 2000,
+  the old constant) answers `429 rate_limited` with `Retry-After` on every route that sends one (phone sign-in and
+  sign-up, password reset, recovery, phone change, merge, step-up and account deletion by SMS); a sign-in send used to
+  be only delayed. With the cache not connected or erroring, an SMS is refused (`503 rate_limit_unavailable`) instead of
+  sent uncounted; `[sms] fail_open_when_cache_down = true` restores the old behaviour, and e-mail codes still fail
+  open. Phone change, merge, step-up and account deletion by SMS now count against the budget too (they did not).
+  Captcha is still off by default. See [Limit SMS destinations](site/content/docs/operations/messaging.mdx#limit-sms-destinations).
+
 - **Abuse signals, security:** the credential-stuffing signals count over the last hour instead of the clock hour, so an attack that
   spans the top of the hour is no longer counted from zero again (`docs/designs/protection-sliding-window.md`). The
   distinct signals (accounts failing from one address or device, addresses failing against one account, identifiers
@@ -247,6 +255,10 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 - A benchmark: `scripts/bench.sh` measures requests per second and latency for discovery, the key set, userinfo,
   introspection, the token endpoint and password sign-in; the Benchmark workflow runs it on two refs in one job
   (`site/content/docs/contributing/benchmarks.mdx`).
+- SMS destination policy and budgets under `[sms]`: `allowed_country_codes` and `blocked_prefixes` (a refused number is
+  `400 phone_number_rejected` before any provider call or budget; both empty by default, which allows every country, so
+  set the allow-list in production), `hourly_ceiling`, `country_hourly_limits` and `fail_open_when_cache_down`, each with
+  an `SMS_*` environment override (`contracts/config.txt`). No country or premium-rate list ships in the code.
 - The licence: Lullaby is licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`). The crates and
   `@lullaby/auth-client` declare `Apache-2.0`, and the image carries `org.opencontainers.image.licenses`.
 - Console kit parts `RowActions` and `StatusText` (internal, not public names; the console's screens use them from phase 5b): a row's

@@ -158,7 +158,7 @@ async fn send_reset_if_active(state: AppState, email: String) {
         tracing::error!(user_id = %user.id, error = %e, "Password reset: audit write failed");
     }
 
-    crate::protection::count_send(&state, crate::protection::Send::Email).await;
+    crate::protection::count_email_send(&state).await;
     match state
         .email_service
         .send_password_reset(&user.email, user.name.as_deref(), &token.token)

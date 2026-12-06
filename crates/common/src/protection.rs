@@ -39,8 +39,8 @@ pub const S5_FLOOR: u64 = 100;
 pub const SPIKE_MULTIPLE: u64 = 5;
 /// S7 (SMS budget) never alerts below this many sends in an hour.
 pub const SMS_ALERT_FLOOR: u64 = 500;
-/// S7 hard ceiling per hour (Q6: a first guess; replace it with about three times the
-/// real hourly peak).
+/// S7 hard ceiling per hour: the default of `[sms] hourly_ceiling` (Q6: a first guess; operators
+/// replace it with about three times the real hourly peak). Past it a send is refused.
 pub const SMS_HARD_CEILING: u64 = 2000;
 
 /// How long a tripped request waits before the credential is checked.

@@ -42,6 +42,21 @@ address (S6). A soft level slows the request down and may ask for a captcha; a h
 outnumbering successes, so a busy office behind one NAT is not mistaken for an attack) adds more delay. Platform-wide
 spikes (S5) and the SMS budget (S7) alert operators at `PLATFORM_ALERT_EMAIL`.
 
+## SMS pumping
+
+An attacker who can start code sends to premium or far-away numbers makes the operator pay for each text.
+Captcha would blunt it but is off by default (turn it on in the sign-in experience if you serve the open
+internet). The hard stop is the SMS destination policy and the budget, all configuration under `[sms]`
+([Limit SMS destinations](./messaging.mdx#limit-sms-destinations)):
+
+- `allowed_country_codes` and `blocked_prefixes` refuse a destination before any provider call or budget. Both are
+  empty by default, which allows every country: set them to the countries you serve.
+- `hourly_ceiling` (default 2000 texts an hour for the deployment, S7) and `country_hourly_limits` refuse the send with
+  `429 rate_limited` and `Retry-After`; the ceiling no longer only delays a sign-in send.
+- With the cache down, an SMS is refused (`503 rate_limit_unavailable`) unless `fail_open_when_cache_down` is
+  true; the other signals still fail open.
+- Address counters key an IPv6 client by its /64, so one host cannot rotate addresses to dodge them.
+
 ## Breached passwords
 
 New passwords are checked against Have I Been Pwned with k-anonymity (`[password_policy] reject_breached`,

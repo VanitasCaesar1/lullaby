@@ -107,6 +107,9 @@ pub async fn otp_send(
         ));
     }
 
+    // A destination the policy refuses is turned away before any limit is spent on it.
+    protection::check_sms_destination(&state, &phone)?;
+
     // Many wrong codes for this number make the next send wait (S4); a send is never refused.
     protection::precheck_send(&state, Who::Identifier(&phone)).await;
 
@@ -147,9 +150,9 @@ pub async fn otp_send(
         _ => OtpAction::Register,
     };
 
-    // Phone OTP is SMS-only. Legacy clients' channel fields are ignored. Counted against the
-    // platform's SMS budget (a sign-in send is delayed at the ceiling, never refused).
-    protection::count_send(&state, protection::Send::SignInSms).await;
+    // Phone OTP is SMS-only. Legacy clients' channel fields are ignored. The destination policy
+    // and the SMS budgets (refused at the ceiling, and when the cache cannot count) come first.
+    protection::admit_sms(&state, &phone).await?;
     match state
         .sms_service
         .send_otp(&phone, action, state.config.security.otp_ttl_secs)

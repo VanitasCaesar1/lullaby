@@ -244,7 +244,7 @@ async fn issue_and_mail(
             expires_in_minutes,
         },
     };
-    protection::count_send(&state, protection::Send::Email).await;
+    protection::count_email_send(&state).await;
     if let Err(e) = state
         .email_service
         .send_in(&email, user_name.as_deref(), template, origin.locale)

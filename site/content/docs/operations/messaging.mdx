@@ -140,7 +140,63 @@ otp_expiry_secs = 300      # also the lifetime of email codes
 message = "{code} is your {product} verification code. It expires in {minutes} minutes."
 ```
 
-`SMS_ENABLED` and `SMS_PROVIDER` override the file.
+`SMS_ENABLED` and `SMS_PROVIDER` override the file. Before you go live, read
+[Limit SMS destinations](#limit-sms-destinations) below.
+
+### Limit SMS destinations
+
+SMS pumping (toll fraud) is an attacker asking for codes to premium or expensive numbers, and
+the operator pays for each text. A deployment that sends to anywhere in the world has no hard stop,
+so set the three limits below. Each is configuration; Lullaby ships no list of countries or
+premium ranges, because what is expensive depends on your provider and your users.
+
+```toml
+[sms]
+# Only these countries (calling codes, 1 to 3 digits). Empty allows every country: set it.
+allowed_country_codes = ["91", "1"]
+# Never these E.164 prefixes, checked before the allow-list. Example: a premium-rate range.
+blocked_prefixes = ["+1900", "+1976"]
+# Texts the whole deployment may send in one clock hour. Default 2000.
+hourly_ceiling = 1000
+# A narrower hourly budget for one country. A country without an entry has only the ceiling.
+country_hourly_limits = { "1" = 200 }
+# Send uncounted when the cache is down. Default false: refuse.
+fail_open_when_cache_down = false
+```
+
+| Variable | Overrides |
+|---|---|
+| `SMS_ALLOWED_COUNTRY_CODES` | `allowed_country_codes`, comma separated (`91,1`) |
+| `SMS_BLOCKED_PREFIXES` | `blocked_prefixes`, comma separated (`+1900,+1976`) |
+| `SMS_HOURLY_CEILING` | `hourly_ceiling` |
+| `SMS_COUNTRY_HOURLY_LIMITS` | `country_hourly_limits` as `code=limit` pairs (`1=200,91=500`) |
+| `SMS_FAIL_OPEN_WHEN_CACHE_DOWN` | `fail_open_when_cache_down` (`true` or `false`) |
+
+How the gate works, in front of every code text (phone sign-in and sign-up, password reset,
+recovery, phone change, a merge, step-up and account deletion by SMS):
+
+1. A number under a blocked prefix, or in a country outside a non-empty allow-list, is refused with
+   `400 phone_number_rejected` before any provider is called and before any budget is spent. The
+   recovery route, which must not tell whether an account has a phone, answers as it does for any
+   rung that cannot send.
+2. The send counts against its country's budget and the deployment's hourly ceiling. Past either it
+   is refused with `429 rate_limited` and `Retry-After` (seconds to the end of the hour), and the
+   refused send is not counted. The ceiling used to delay a sign-in send instead of refusing it; it
+   now refuses, so choose it with room above your real peak (about three times the busiest hour) or
+   a flood will also stop real people for the rest of the hour. The operator alert at
+   `PLATFORM_ALERT_EMAIL` still fires well before, at the larger of 500 sends an hour and five times
+   the median of the previous day.
+3. When the cache cannot count (not connected, or an error), the text is refused with
+   `503 rate_limit_unavailable`, because a send costs money and an unmetered one is the hole. Set
+   `fail_open_when_cache_down = true` only if an outage of the cache must not stop sign-in by SMS
+   and you accept unmetered sends meanwhile. Email codes and the other signals keep failing open.
+
+Country codes are matched as prefixes of the E.164 number, so list real calling codes (`1`, `91`,
+`44`), not longer prefixes (use `blocked_prefixes` for those). Codes that overlap, such as `1` and
+`123`, are refused at boot. Captcha stays off by default; with it on (see
+[Abuse protection](./protection.mdx#captcha)) a bot needs a solved challenge for every send, which
+is the cheapest extra layer against pumping. Test-mode numbers are never sent, but the destination
+policy still applies to them.
 
 ### Two ways codes work
 

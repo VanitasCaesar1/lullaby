@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    error::ErrorCode,
     handlers::coded_error::{error, opaque, required_header, CodedError},
     AppState,
 };
@@ -234,6 +235,24 @@ pub async fn start_deletion_otp(
         OtpReservation::Reserved(_) => {}
     }
 
+    if let DeletionOtpDestination::Sms { phone_e164 } = &destination {
+        if let Err(refusal) = crate::protection::admit_sms(&state, phone_e164).await {
+            let _ = state
+                .storage
+                .account_deletion()
+                .finish_otp_delivery(challenge_id, None)
+                .await;
+            return Err(match refusal.error_code() {
+                ErrorCode::RateLimited => CodedError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    "Too many requests. Try again later.",
+                )
+                .retry_after(60),
+                _ => CodedError::unavailable(),
+            });
+        }
+    }
     let delivered = match (&destination, email_code) {
         (DeletionOtpDestination::Sms { phone_e164 }, _) => state
             .sms_service
