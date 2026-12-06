@@ -17,6 +17,20 @@ Include what you can of:
 You will get an answer within 5 working days. We agree a disclosure date with you, fix the problem, publish an advisory
 on the repository and credit you unless you ask us not to.
 
+## How we handle a report
+
+- We confirm the problem and rate it with CVSS 4.0.
+- We aim to release a fix within 7 days for a critical problem, 30 days for a high one and 90 days for the rest. If a
+  fix takes longer, we tell you why and agree a new date.
+- We publish a GitHub security advisory with the affected and fixed versions, and request a CVE through it for a
+  problem rated medium or higher.
+- We disclose no later than 90 days after your report, sooner once a fix is out, unless we agree otherwise with you.
+
+## Safe harbour
+
+We will not take legal action against research done in good faith under this policy: tested against your own
+deployment, reported privately, with no data accessed beyond what shows the problem, and no harm to anyone's service.
+
 ## Scope
 
 In scope: the `lullaby` server and its hosted sign-in, account and console pages, the database migrations,
@@ -35,5 +49,5 @@ Test only against a deployment you run. Never against someone else's.
 
 ## Supported versions
 
-Before 1.0, only the latest release receives security fixes. From 1.0, the latest minor release of the current major
+Before 1.0, only the latest release receives security fixes; until the first release is tagged, that is `main`. From 1.0, the latest minor release of the current major
 version does, and the changelog's Behaviour section carries an advisory for each fix.
