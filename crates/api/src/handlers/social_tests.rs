@@ -1604,3 +1604,95 @@ async fn a_native_clients_social_refresh_token_refreshes_and_revokes() {
     let _ = env.state.storage.clients().delete(&app_id).await;
     env.cleanup().await;
 }
+
+/// Suspend or retire `user_id` in the store.
+async fn set_status(env: &Env, user_id: Uuid, status: lullaby_common::UserStatus) {
+    env.state
+        .storage
+        .users()
+        .set_status(user_id, status)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_social_sign_in_gives_a_suspended_or_retired_account_no_tokens() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let (sub, mail) = (unique("g-sub"), email());
+    let token = env.token(env.google_claims(&sub, &mail, true), &env.native_id);
+    assert_recorded_shape(&env.sign_in(&token, json!({})).await, true);
+    let user = env.created(&mail).await;
+    let sessions = env
+        .state
+        .storage
+        .sessions()
+        .get_by_user(user.id)
+        .await
+        .unwrap()
+        .len();
+
+    for (status, http, code) in [
+        (
+            lullaby_common::UserStatus::Suspended,
+            StatusCode::FORBIDDEN,
+            "account_suspended",
+        ),
+        (
+            lullaby_common::UserStatus::Deleted,
+            StatusCode::UNAUTHORIZED,
+            "account_inactive",
+        ),
+    ] {
+        set_status(&env, user.id, status).await;
+        let token = env.token(env.google_claims(&sub, &mail, true), &env.native_id);
+        let res = env.sign_in(&token, json!({})).await;
+        assert_eq!(res.status, http, "{status:?}: {}", res.text());
+        assert_eq!(res.json()["error"], code, "{status:?}");
+        assert!(res.json().get("access_token").is_none());
+        assert!(res.json().get("refresh_token").is_none());
+        let after = env
+            .state
+            .storage
+            .sessions()
+            .get_by_user(user.id)
+            .await
+            .unwrap()
+            .len();
+        assert_eq!(after, sessions, "{status:?}: no session row was created");
+    }
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_social_callback_gives_a_suspended_account_no_authorization_code() {
+    apple_public_pem();
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let (sub, mail) = (unique("g-sub"), email());
+    let nonce = unique("nonce");
+    let mut claims = env.google_claims(&sub, &mail, true);
+    claims["nonce"] = json!(nonce);
+    *env.stub.claims.lock().expect("lock") = claims;
+
+    // Active: the callback sends the browser back with a code.
+    let state = saved_state(&env, Some(&nonce)).await;
+    let res = callback(&env, "good-code", &state).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    assert!(location(&res).starts_with(&format!("{REDIRECT}?code=")));
+    let user = env.created(&mail).await;
+
+    set_status(&env, user.id, lullaby_common::UserStatus::Suspended).await;
+    let state = saved_state(&env, Some(&nonce)).await;
+    let res = callback(&env, "good-code", &state).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    let to = location(&res);
+    assert!(
+        to.starts_with(&format!("{REDIRECT}?error=access_denied")),
+        "{to}"
+    );
+    assert!(!to.contains("code="), "{to}");
+    env.cleanup().await;
+}

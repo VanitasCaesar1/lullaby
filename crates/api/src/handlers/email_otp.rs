@@ -550,12 +550,15 @@ impl EmailProof {
 pub(super) async fn complete_email_login(
     state: &AppState,
     headers: &HeaderMap,
-    mut user: User,
+    user: User,
     email: &str,
     client_id: Option<&str>,
     app_source: Option<&str>,
     proof: EmailProof,
 ) -> Result<SignInOutcome<EmailOtpVerifyResponse>, SignInError> {
+    // A suspended, deleted or merged account gets no session and no tokens, before anything
+    // is recorded as a sign-in.
+    let mut user = super::ensure_user_active(user).map_err(SignInError::from)?;
     // A user's first login is where organization auto-join by email domain applies.
     let first_login = user.last_login.is_none();
     // The code just proved control of the account's own email address.

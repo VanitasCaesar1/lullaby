@@ -226,6 +226,12 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
   session family and answers `invalid_grant`. Before, both requests could succeed and a replayed token was not
   detected.
 
+- A suspended, deleted or merged account no longer gets tokens on the sign-in paths that skipped the status check: an
+  email code or magic link (`POST /email/otp/verify`, `/magic-link/verify`), native Google and Apple sign-in
+  (`POST /social/token`, now `403 account_suspended` or `401 account_inactive` instead of `account_unavailable` for a
+  retired account), the browser social and upstream callbacks (the browser goes back with `error=access_denied`
+  instead of an authorization code), the authorization-code grant at `POST /token` (`invalid_grant`, 400) and the
+  start of an impersonation (`POST /admin/impersonate/{id}`). A code issued before the suspension is refused too.
 - More dependencies with security advisories are updated: `rand` 0.8.6 and 0.9.5 (GHSA-cq8v-f236-94qc, unsound with a
   custom logger) and `webauthn-rs` 0.5.5 (GHSA-22w3-693w-x895, origin validation when subdomains are allowed).
 - Dependencies with security advisories are updated: `openssl` 0.10.82 (RUSTSEC-2026-0463, -0473 to -0479),
