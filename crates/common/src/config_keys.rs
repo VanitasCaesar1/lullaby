@@ -285,6 +285,26 @@ pub const CONFIG_KEYS: &[ConfigKey] = &[
         "unset",
     ),
     key("sms.otp_length", "", "int", "6"),
+    key(
+        "sms.allowed_country_codes",
+        "SMS_ALLOWED_COUNTRY_CODES",
+        "list",
+        "[]",
+    ),
+    key("sms.blocked_prefixes", "SMS_BLOCKED_PREFIXES", "list", "[]"),
+    key("sms.hourly_ceiling", "SMS_HOURLY_CEILING", "int", "2000"),
+    key(
+        "sms.country_hourly_limits",
+        "SMS_COUNTRY_HOURLY_LIMITS",
+        "table",
+        "{}",
+    ),
+    key(
+        "sms.fail_open_when_cache_down",
+        "SMS_FAIL_OPEN_WHEN_CACHE_DOWN",
+        "bool",
+        "false",
+    ),
     key("sms.otp_expiry_secs", "", "int", "300"),
     key(
         "sms.message",
@@ -579,7 +599,7 @@ type = "public"
 "#;
 
     /// Keys whose value is a free-form table: the walk does not enter them.
-    const TABLES: &[&str] = &["ldap.role_mappings"];
+    const TABLES: &[&str] = &["ldap.role_mappings", "sms.country_hourly_limits"];
 
     fn walk(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
         match v {

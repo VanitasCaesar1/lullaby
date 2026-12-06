@@ -662,15 +662,18 @@ async fn send_donor_code(
             .send_otp(&binding.destination, donor_name, EmailOtpPurpose::Merge)
             .await
             .map(|id| id.to_string()),
-        CodeChannel::Sms => state
-            .sms_service
-            .send_otp(
-                &binding.destination,
-                OtpAction::Verify,
-                state.config.security.otp_ttl_secs,
-            )
-            .await
-            .map(|pending| pending.request_id.to_string()),
+        CodeChannel::Sms => {
+            crate::protection::admit_sms(state, &binding.destination).await?;
+            state
+                .sms_service
+                .send_otp(
+                    &binding.destination,
+                    OtpAction::Verify,
+                    state.config.security.otp_ttl_secs,
+                )
+                .await
+                .map(|pending| pending.request_id.to_string())
+        }
     };
     binding.request_id = sent.map_err(|e| {
         tracing::error!(merge_id = %binding.merge_id, error = %e, "merge code send failed");

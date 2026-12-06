@@ -79,6 +79,7 @@ clear text. The console's connection test shows the refusal.
 | `TURNSTILE_SECRET` | Cloudflare Turnstile secret (the site key is a console setting) |
 | `TRUSTED_PROXY_CIDRS`, `CLOUDFLARE_IP_RANGES`, `TRUSTED_FORWARDER_KEYS` | which proxies' forwarding headers are believed |
 | `GEOIP_DB_PATH` | a MaxMind GeoLite2 country database, for new-country signals and sign-in locations |
+| `SMS_ALLOWED_COUNTRY_CODES`, `SMS_BLOCKED_PREFIXES`, `SMS_HOURLY_CEILING`, `SMS_COUNTRY_HOURLY_LIMITS`, `SMS_FAIL_OPEN_WHEN_CACHE_DOWN` | the SMS destination policy and budgets (`[sms]`); set the allow-list in production, see [Limit SMS destinations](../operations/messaging.mdx#limit-sms-destinations) |
 | `PLATFORM_ALERT_EMAIL` | where operator alerts (attack spikes, SMS budget) go |
 | `LOG_FORMAT` | `json` or text (JSON is the default when `PORT` is set); `RUST_LOG` filters |
 | `UPSTREAM_SECRET_*` | client secrets of upstream OIDC providers |

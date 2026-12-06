@@ -114,6 +114,17 @@ otp_length = 6
 otp_expiry_secs = 300
 # {code}, {product} and {minutes} are filled in. Not used by message_central.
 message = "{code} is your {product} verification code. It expires in {minutes} minutes."
+# SMS pumping (toll fraud): who may be texted and how much. Empty lists allow every country; set
+# allowed_country_codes in production (SMS_ALLOWED_COUNTRY_CODES, comma separated). Calling codes only.
+# allowed_country_codes = ["91", "1"]
+# E.164 prefixes never texted, for example a premium-rate range (SMS_BLOCKED_PREFIXES).
+# blocked_prefixes = ["+1900"]
+# Texts per clock hour, whole deployment; past it a send is refused with 429 (SMS_HOURLY_CEILING).
+# hourly_ceiling = 2000
+# A narrower hourly budget for one country (SMS_COUNTRY_HOURLY_LIMITS="1=200").
+# country_hourly_limits = { "1" = 200 }
+# Send uncounted when the cache is down (SMS_FAIL_OPEN_WHEN_CACHE_DOWN). Default false: refuse.
+# fail_open_when_cache_down = false
 
 # Email. Off until a provider is chosen (setting RESEND_API_KEY alone selects Resend).
 # EMAIL_PROVIDER, EMAIL_FROM and EMAIL_FROM_NAME override. Providers:

@@ -756,6 +756,11 @@ pub fn sms_config(
         otp_length: base.otp_length,
         otp_expiry_secs: base.otp_expiry_secs,
         message: base.message.clone(),
+        allowed_country_codes: base.allowed_country_codes.clone(),
+        blocked_prefixes: base.blocked_prefixes.clone(),
+        hourly_ceiling: base.hourly_ceiling,
+        country_hourly_limits: base.country_hourly_limits.clone(),
+        fail_open_when_cache_down: base.fail_open_when_cache_down,
         twilio: TwilioConfig {
             api_base: base.twilio.api_base.clone(),
             ..TwilioConfig::default()

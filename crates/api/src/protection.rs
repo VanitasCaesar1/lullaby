@@ -36,6 +36,7 @@ use rand::{rngs::OsRng, RngCore};
 use sha2::Sha256;
 use uuid::Uuid;
 
+use crate::error::{ApiError, ErrorCode};
 use crate::handlers::security_alert::AlertKind;
 use crate::{client_ip, AppState};
 
@@ -496,20 +497,6 @@ pub(crate) fn glob_key(kind: &str, bucket: u64) -> String {
     format!("prot:{kind}:{bucket}")
 }
 
-/// What a message send is, for S5 and the SMS budget (S7 and D18).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Send {
-    /// An e-mail code, a magic link or an e-mail reset or recovery code: counted by S5 only.
-    Email,
-    /// An SMS sign-in code (`/otp/send`, `/phone/otp/request`): counted by
-    /// the budget, and delayed (never refused) at the ceiling.
-    SignInSms,
-    /// The SMS of a password reset: counted, and refused at the ceiling by the route.
-    ResetSms,
-    /// The SMS of an account recovery: counted, and refused at the ceiling by the route.
-    RecoverySms,
-}
-
 /// Counts a failed credential check or a send in the five-minute bucket and raises the operator
 /// alert when the bucket passes [`rules::spike_threshold`] of the previous hour. Fails open.
 async fn count_platform(state: &AppState, kind: &str, signal: &str) {
@@ -567,38 +554,132 @@ async fn raise_operator(state: &AppState, kind: AlertKind, signal: &str) {
     .await;
 }
 
-/// Counts one send. Every send feeds S5; an SMS also feeds the hourly budget, which raises the
-/// operator alert past its level and, past the hard ceiling, makes a sign-in send wait (the reset
-/// and recovery routes refuse on [`sms_ceiling`] before they get here). Fails open.
-pub async fn count_send(state: &AppState, send: Send) {
+/// Counts an e-mail send (a code, a magic link) in S5. Not a cost signal, so it never refuses and
+/// fails open.
+pub async fn count_email_send(state: &AppState) {
     count_platform(state, "glob_send", "sends").await;
-    if send == Send::Email {
-        return;
+}
+
+/// `prot:sms_cc:<calling code>:<hour>`: the SMS sends to one country this hour.
+fn country_key(code: &str, hour: u64) -> String {
+    format!("prot:sms_cc:{code}:{hour}")
+}
+
+/// Seconds until the clock hour ends: the `Retry-After` of a budget refusal.
+fn secs_to_next_hour() -> u64 {
+    (3600 - now_secs() % 3600).max(1)
+}
+
+fn sms_budget_exhausted() -> ApiError {
+    ApiError::from_code(
+        ErrorCode::RateLimited,
+        "Too many requests. Try again later.",
+    )
+    .with_retry_after(secs_to_next_hour())
+}
+
+/// A text costs money, so a budget that cannot be counted refuses (503) unless the operator set
+/// `sms.fail_open_when_cache_down`.
+fn sms_budget_unreadable(state: &AppState) -> Result<(), ApiError> {
+    if state.config.sms.fail_open_when_cache_down {
+        return Ok(());
     }
+    tracing::error!("SMS budget unavailable: the cache cannot count, so the send is refused");
+    Err(ApiError::from_code(
+        ErrorCode::RateLimitUnavailable,
+        "Phone verification is temporarily unavailable. Try again shortly.",
+    ))
+}
+
+/// The destination policy alone (`sms.blocked_prefixes`, `sms.allowed_country_codes`): pure, so a
+/// route can refuse a number before it spends a per-number limit. [`admit_sms`] checks it again.
+pub fn check_sms_destination(state: &AppState, phone: &str) -> Result<(), ApiError> {
+    destination(state, phone).map(|_| ())
+}
+
+/// The calling code of the configured country `phone` is in, when the policy allows it.
+fn destination(state: &AppState, phone: &str) -> Result<Option<String>, ApiError> {
+    state.config.sms.check_destination(phone).map_err(|why| {
+        tracing::warn!(reason = ?why, "SMS destination refused by policy");
+        ApiError::from_code(
+            ErrorCode::PhoneNumberRejected,
+            "We can't send codes to this number.",
+        )
+    })
+}
+
+/// The gate in front of every SMS code send: the destination policy, then the budgets.
+///
+/// 1. `phone` (E.164) must pass `sms.blocked_prefixes` and `sms.allowed_country_codes`
+///    (`PhoneNumberRejected`, 400). Nothing is counted and no provider is called for a refusal.
+/// 2. The send is counted against the country's hourly budget (`sms.country_hourly_limits`) and the
+///    platform's (`sms.hourly_ceiling`). A send past either is refused (`RateLimited`, 429 with
+///    `Retry-After` to the end of the hour) and gives its count back, so a flood at the ceiling
+///    cannot keep raising the history the alert level reads. The count past the alert level
+///    raises the operator alert.
+/// 3. A cache that cannot count refuses (`RateLimitUnavailable`, 503), or sends when the operator
+///    set `sms.fail_open_when_cache_down`.
+///
+/// Call it once per send, after the checks that need no cost and right before the provider.
+pub async fn admit_sms(state: &AppState, phone: &str) -> Result<(), ApiError> {
+    let cfg = &state.config.sms;
+    let country = destination(state, phone)?;
+    count_platform(state, "glob_send", "sends").await;
+
     let hour = sms_hour();
+    // The country's budget first: it is the narrower one.
+    let country_budget = country.as_deref().and_then(|code| {
+        cfg.country_limit(code)
+            .map(|limit| (country_key(code, hour), limit))
+    });
+    if let Some((key, limit)) = &country_budget {
+        match state.cache.incr_with_ttl(key, SMS_COUNTER_TTL_SECS).await {
+            Ok(Some(count)) if count > *limit => {
+                refund(state, key).await;
+                return Err(sms_budget_exhausted());
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => sms_budget_unreadable(state)?,
+            Err(e) => {
+                tracing::warn!(counter = "sms_cc", "Protection counter write failed: {}", e);
+                sms_budget_unreadable(state)?;
+            }
+        }
+    }
+    let global = glob_key("glob_sms", hour);
     let count = match state
         .cache
-        .incr_with_ttl(&glob_key("glob_sms", hour), SMS_COUNTER_TTL_SECS)
+        .incr_with_ttl(&global, SMS_COUNTER_TTL_SECS)
         .await
     {
         Ok(Some(count)) => count,
-        Ok(None) => return,
+        Ok(None) => return sms_budget_unreadable(state),
         Err(e) => {
             tracing::warn!(
                 counter = "glob_sms",
                 "Protection counter write failed: {}",
                 e
             );
-            return;
+            return sms_budget_unreadable(state);
         }
     };
+    if count > cfg.hourly_ceiling {
+        refund(state, &global).await;
+        if let Some((key, _)) = &country_budget {
+            refund(state, key).await;
+        }
+        return Err(sms_budget_exhausted());
+    }
     if count > rules::SMS_ALERT_FLOOR && count > sms_alert_level(state).await {
         raise_operator(state, AlertKind::SmsBudget, "sms").await;
     }
-    if send == Send::SignInSms && count >= rules::SMS_HARD_CEILING {
-        // A bot must not be able to lock every phone-only person out of signing in: wait, never
-        // refuse.
-        wait().await;
+    Ok(())
+}
+
+/// Gives back the count of a send that was refused.
+async fn refund(state: &AppState, key: &str) {
+    if let Err(e) = state.cache.decr_by(key, 1).await {
+        tracing::warn!("Protection counter refund failed: {}", e);
     }
 }
 
@@ -619,39 +700,36 @@ pub(crate) async fn sms_alert_level(state: &AppState) -> u64 {
     rules::sms_alert_threshold(&previous)
 }
 
-/// `Some(seconds until the hour ends)` when this hour's SMS sends have reached the hard ceiling:
-/// the password-reset and recovery routes answer 429 with that `Retry-After`. `None` below it and
-/// when the cache cannot say (fail open).
-pub async fn sms_ceiling(state: &AppState) -> Option<u64> {
+/// `Some(refusal)` when this hour's SMS sends have reached `sms.hourly_ceiling`, or when the
+/// cache cannot say (unless `sms.fail_open_when_cache_down`): the password-reset and recovery
+/// routes answer it before any lookup. It depends on the platform-wide count only, so it tells
+/// nothing about any account. The refusal is `429` with `Retry-After` at the ceiling and `503`
+/// when the count is unreadable. [`admit_sms`] still counts and checks each send.
+pub async fn sms_ceiling(state: &AppState) -> Option<ApiError> {
+    // With SMS off nothing is sent, so there is no budget to read.
+    if !state.sms_service.is_enabled() {
+        return None;
+    }
     let count = match state
         .cache
         .get_count(&glob_key("glob_sms", sms_hour()))
         .await
     {
-        Ok(count) => count.unwrap_or(0),
+        Ok(Some(count)) => count,
+        // Nothing counted yet this hour: a cache that answers says `None` for an absent key,
+        // and one that is not connected says it too, so tell them apart.
+        Ok(None) if state.cache.is_available().await => 0,
+        Ok(None) => return sms_budget_unreadable(state).err(),
         Err(e) => {
             tracing::warn!(
                 counter = "glob_sms",
                 "Protection counter read failed: {}",
                 e
             );
-            return None;
+            return sms_budget_unreadable(state).err();
         }
     };
-    (count >= rules::SMS_HARD_CEILING).then(|| (3600 - now_secs() % 3600).max(1))
-}
-
-/// The answer of a reset or recovery SMS route at the hard ceiling: `429` with `Retry-After` and
-/// the usual `{"error"}` body. It depends on this hour's platform-wide count only, so it tells
-/// nothing about any account.
-pub fn ceiling_refusal(retry_after: u64) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    crate::error::ApiError::from_code(
-        crate::error::ErrorCode::RateLimited,
-        "Too many requests. Try again later.",
-    )
-    .with_retry_after(retry_after)
-    .into_response()
+    (count >= state.config.sms.hourly_ceiling).then(sms_budget_exhausted)
 }
 
 /// A wrong password, or an unknown identifier: S1 and S3 count the account and the failure, S2

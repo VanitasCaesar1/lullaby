@@ -122,6 +122,9 @@ pub async fn request_otp(
         ));
     }
 
+    // A destination the policy refuses is turned away before any limit is spent on it.
+    protection::check_sms_destination(&state, &req.phone)?;
+
     // Many wrong codes for this number make the next send wait (S4); a send is never refused.
     protection::precheck_send(&state, Who::Identifier(&req.phone)).await;
 
@@ -177,7 +180,8 @@ pub async fn request_otp(
     // On failure, log the error but still return a success-shaped response
     // so attackers cannot distinguish "phone exists" from "phone doesn't exist"
     // based on error vs success.
-    protection::count_send(&state, protection::Send::SignInSms).await;
+    // The destination policy and the SMS budgets come before the provider.
+    protection::admit_sms(&state, &req.phone).await?;
     match state
         .sms_service
         .send_otp(&req.phone, action, state.config.security.otp_ttl_secs)

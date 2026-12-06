@@ -161,6 +161,8 @@ pub mod sign_in_experience;
 #[cfg(test)]
 mod sms_delivery_tests;
 #[cfg(test)]
+mod sms_pumping_tests;
+#[cfg(test)]
 mod sms_test_mode_tests;
 #[cfg(test)]
 mod social_tests;

@@ -490,6 +490,7 @@ async fn send_code_to(
     };
     let (request_id, hint) = match channel {
         ReauthChannel::Sms => {
+            crate::protection::admit_sms(state, &destination).await?;
             let pending = state
                 .sms_service
                 .send_otp_with_test_mode(

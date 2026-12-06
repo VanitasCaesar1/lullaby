@@ -415,8 +415,9 @@ pub async fn send_recovery_code(
     // The SMS rung stops at the platform's hourly ceiling (429 with `Retry-After`, whatever the
     // attempt id says, so it tells nothing about any account); the e-mail rung is untouched.
     if req.rung == PHONE_CODE {
-        if let Some(wait) = protection::sms_ceiling(&state).await {
-            return protection::ceiling_refusal(wait);
+        if let Some(refusal) = protection::sms_ceiling(&state).await {
+            use axum::response::IntoResponse;
+            return refusal.into_response();
         }
     }
     send_recovery_code_checked(state, headers, req).await
@@ -456,6 +457,9 @@ async fn send_recovery_code_checked(
 
     let request_id = if rung == PHONE_CODE {
         let phone = rungs.phone.as_deref().unwrap_or_default();
+        if protection::check_sms_destination(&state, phone).is_err() {
+            return sent();
+        }
         // The per-number SMS budget every code route shares.
         let budget = state
             .storage
@@ -469,7 +473,11 @@ async fn send_recovery_code_checked(
         if !matches!(budget, Ok((true, _))) {
             return sent();
         }
-        protection::count_send(&state, protection::Send::RecoverySms).await;
+        // A number the policy or the budget refuses answers like any other rung that cannot
+        // send: nothing tells whether the account has a phone.
+        if protection::admit_sms(&state, phone).await.is_err() {
+            return sent();
+        }
         state
             .sms_service
             .send_otp(
@@ -481,7 +489,7 @@ async fn send_recovery_code_checked(
             .map(|p| p.request_id.to_string())
     } else {
         let email = rungs.email.as_deref().unwrap_or_default();
-        protection::count_send(&state, protection::Send::Email).await;
+        protection::count_email_send(&state).await;
         state
             .email_otp_service
             .send_otp(

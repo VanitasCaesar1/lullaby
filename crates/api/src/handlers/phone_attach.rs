@@ -25,6 +25,7 @@
 //! safety). On success the old phone credential is detached, the change is audited and the
 //! `users` row follows; any failure along the way is an error, not a silent skip.
 
+use crate::protection;
 use axum::{extract::State, Extension, Json};
 use chrono::Utc;
 use lullaby_common::factor::{AttachProof, PhoneAttachment};
@@ -268,6 +269,9 @@ pub async fn phone_attach_send(
         ));
     }
 
+    // The destination policy depends on the number alone, so it tells nothing about accounts.
+    protection::check_sms_destination(&state, &phone)?;
+
     // Before any lookup that distinguishes numbers, so probing is bounded.
     count_send(&state, user_id).await?;
 
@@ -290,6 +294,7 @@ pub async fn phone_attach_send(
         )
         .with_retry_after(300));
     }
+    protection::admit_sms(&state, &phone).await?;
     match state
         .sms_service
         .send_otp_with_test_mode(

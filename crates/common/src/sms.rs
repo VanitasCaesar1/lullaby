@@ -7,6 +7,8 @@
 //! Secrets (an auth token, a password, a webhook signing secret) are never read from
 //! `config.toml` and never serialized: they come from the environment only.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -74,12 +76,38 @@ pub struct SmsConfig {
     /// in. Not used by `message_central`, which writes its own text.
     #[serde(default = "default_message")]
     pub message: String,
+    /// Country calling codes (digits only, `["91", "1"]`) a code may be sent to
+    /// (`SMS_ALLOWED_COUNTRY_CODES`, comma separated). Empty allows every country, which is the
+    /// default and leaves the operator exposed to SMS pumping: set it to the countries you serve.
+    #[serde(default)]
+    pub allowed_country_codes: Vec<String>,
+    /// E.164 prefixes never sent to (`SMS_BLOCKED_PREFIXES`, comma separated), for example a
+    /// premium-rate range. The check runs before the allow-list. Empty by default.
+    #[serde(default)]
+    pub blocked_prefixes: Vec<String>,
+    /// Texts the whole deployment may send in one clock hour (`SMS_HOURLY_CEILING`). At the
+    /// ceiling a send is refused with `429` and `Retry-After`.
+    #[serde(default = "default_hourly_ceiling")]
+    pub hourly_ceiling: u64,
+    /// An hourly budget per country calling code, `{ "1" = 200 }`
+    /// (`SMS_COUNTRY_HOURLY_LIMITS`, `1=200,91=500`). A country with no entry is limited only by
+    /// `hourly_ceiling`.
+    #[serde(default)]
+    pub country_hourly_limits: BTreeMap<String, u64>,
+    /// When the cache cannot count the budget, send anyway (`SMS_FAIL_OPEN_WHEN_CACHE_DOWN`).
+    /// Default false: a text costs money, so without a count it is refused.
+    #[serde(default)]
+    pub fail_open_when_cache_down: bool,
     #[serde(default)]
     pub twilio: TwilioConfig,
     #[serde(default)]
     pub webhook: MessageWebhookConfig,
     #[serde(default)]
     pub message_central: MessageCentralConfig,
+}
+
+fn default_hourly_ceiling() -> u64 {
+    crate::protection::SMS_HARD_CEILING
 }
 
 fn default_otp_length() -> u32 {
@@ -100,6 +128,11 @@ impl Default for SmsConfig {
             otp_length: default_otp_length(),
             otp_expiry_secs: default_otp_expiry(),
             message: default_message(),
+            allowed_country_codes: Vec::new(),
+            blocked_prefixes: Vec::new(),
+            hourly_ceiling: default_hourly_ceiling(),
+            country_hourly_limits: BTreeMap::new(),
+            fail_open_when_cache_down: false,
             twilio: TwilioConfig::default(),
             webhook: MessageWebhookConfig::default(),
             message_central: MessageCentralConfig::default(),
@@ -261,6 +294,28 @@ impl SmsConfig {
             // file's provider being used silently.
             self.provider = SmsProviderKind::parse(&v);
         }
+        if let Some(v) = get("SMS_ALLOWED_COUNTRY_CODES") {
+            self.allowed_country_codes = split_list(&v);
+        }
+        if let Some(v) = get("SMS_BLOCKED_PREFIXES") {
+            self.blocked_prefixes = split_list(&v);
+        }
+        if let Some(v) = get("SMS_HOURLY_CEILING") {
+            // An unreadable number keeps the file's value; `problems` checks that one.
+            if let Ok(n) = v.parse() {
+                self.hourly_ceiling = n;
+            }
+        }
+        if let Some(v) = get("SMS_COUNTRY_HOURLY_LIMITS") {
+            self.country_hourly_limits = parse_limits(&v);
+        }
+        if let Some(v) = get("SMS_FAIL_OPEN_WHEN_CACHE_DOWN") {
+            match v.to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" => self.fail_open_when_cache_down = true,
+                "0" | "false" | "off" => self.fail_open_when_cache_down = false,
+                _ => {}
+            }
+        }
         if let Some(v) = get("TWILIO_ACCOUNT_SID") {
             self.twilio.account_sid = v;
         }
@@ -300,6 +355,7 @@ impl SmsConfig {
         if !(4..=10).contains(&self.otp_length) {
             problems.push("sms.otp_length must be between 4 and 10".to_string());
         }
+        problems.extend(self.destination_problems());
         let Some(provider) = self.provider else {
             problems.push(
                 "sms is enabled but sms.provider is not one of message_central, twilio, \
@@ -378,10 +434,158 @@ impl SmsConfig {
         problems
     }
 
+    /// What is wrong with the destination policy and the budgets.
+    fn destination_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut codes = BTreeSet::new();
+        for raw in &self.allowed_country_codes {
+            match calling_code(raw) {
+                Some(code) => {
+                    codes.insert(code);
+                }
+                None => problems.push(format!(
+                    "sms.allowed_country_codes entry {raw:?} must be a country calling code of 1 \
+                     to 3 digits (\"91\")"
+                )),
+            }
+        }
+        for (raw, limit) in &self.country_hourly_limits {
+            match calling_code(raw) {
+                Some(code) => {
+                    codes.insert(code);
+                }
+                None => problems.push(format!(
+                    "sms.country_hourly_limits key {raw:?} must be a country calling code of 1 \
+                     to 3 digits (\"91\")"
+                )),
+            }
+            if *limit == 0 {
+                problems.push(format!(
+                    "sms.country_hourly_limits[{raw:?}] must be above 0 (leave the country out of \
+                     sms.allowed_country_codes to refuse it)"
+                ));
+            }
+        }
+        // Calling codes are prefix-free; a list that is not could not tell a number's country.
+        for a in &codes {
+            if let Some(b) = codes.iter().find(|b| *b != a && b.starts_with(a.as_str())) {
+                problems.push(format!(
+                    "sms country codes {a:?} and {b:?} overlap: list calling codes, not prefixes"
+                ));
+            }
+        }
+        for raw in &self.blocked_prefixes {
+            if blocked_prefix(raw).is_none() {
+                problems.push(format!(
+                    "sms.blocked_prefixes entry {raw:?} must be 1 to 15 digits with an optional \
+                     leading + (\"+1900\")"
+                ));
+            }
+        }
+        if self.hourly_ceiling == 0 {
+            problems.push("sms.hourly_ceiling must be above 0".to_string());
+        }
+        problems
+    }
+
+    /// Whether a code may be sent to `phone` (E.164), and which configured country it is in.
+    ///
+    /// `Ok(Some(code))` names the entry of `allowed_country_codes` or `country_hourly_limits`
+    /// the number starts with, for the per-country budget; `Ok(None)` is a number in no listed
+    /// country (allowed when the allow-list is empty). A blocked prefix, a country outside a
+    /// non-empty allow-list and a malformed number are refused. Pure: no provider, no cache.
+    pub fn check_destination(&self, phone: &str) -> Result<Option<String>, DestinationRefused> {
+        let digits = phone
+            .strip_prefix('+')
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or(DestinationRefused::Malformed)?;
+        if self
+            .blocked_prefixes
+            .iter()
+            .filter_map(|p| blocked_prefix(p))
+            .any(|p| digits.starts_with(p.as_str()))
+        {
+            return Err(DestinationRefused::BlockedPrefix);
+        }
+        let country = self
+            .allowed_country_codes
+            .iter()
+            .map(String::as_str)
+            .chain(self.country_hourly_limits.keys().map(String::as_str))
+            .filter_map(calling_code)
+            .find(|code| digits.starts_with(code.as_str()));
+        let in_allowed = country.as_ref().is_some_and(|code| {
+            self.allowed_country_codes
+                .iter()
+                .filter_map(|c| calling_code(c))
+                .any(|c| c == *code)
+        });
+        if !self.allowed_country_codes.is_empty() && !in_allowed {
+            return Err(DestinationRefused::CountryNotAllowed);
+        }
+        Ok(country)
+    }
+
+    /// The hourly budget of the country `code` (as [`Self::check_destination`] returned it).
+    pub fn country_limit(&self, code: &str) -> Option<u64> {
+        self.country_hourly_limits
+            .iter()
+            .find(|(k, _)| calling_code(k).as_deref() == Some(code))
+            .map(|(_, limit)| *limit)
+    }
+
     /// Whether the configured provider is the development `log` provider.
     pub fn is_log_provider(&self) -> bool {
         self.enabled && self.provider == Some(SmsProviderKind::Log)
     }
+}
+
+/// Why a destination is refused (`SmsConfig::check_destination`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DestinationRefused {
+    /// Not `+` and digits.
+    Malformed,
+    /// Starts with one of `blocked_prefixes`.
+    BlockedPrefix,
+    /// `allowed_country_codes` is set and the number is in none of them.
+    CountryNotAllowed,
+}
+
+/// A country calling code as configured: 1 to 3 digits, no leading 0, `+` allowed.
+fn calling_code(raw: &str) -> Option<String> {
+    let digits = raw.trim().trim_start_matches('+');
+    ((1..=3).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0'))
+    .then(|| digits.to_string())
+}
+
+/// A blocked prefix as configured: 1 to 15 digits, no leading 0, `+` allowed.
+fn blocked_prefix(raw: &str) -> Option<String> {
+    let digits = raw.trim().trim_start_matches('+');
+    ((1..=15).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0'))
+    .then(|| digits.to_string())
+}
+
+fn split_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// `1=200,91=500`. An entry that is not `code=number` is kept as a key with limit 0 so that
+/// `problems` refuses it instead of the typo being dropped.
+fn parse_limits(raw: &str) -> BTreeMap<String, u64> {
+    split_list(raw)
+        .into_iter()
+        .map(|entry| match entry.split_once('=') {
+            Some((code, n)) => (code.trim().to_string(), n.trim().parse().unwrap_or(0)),
+            None => (entry, 0),
+        })
+        .collect()
 }
 
 /// Action type for OTP request
@@ -486,7 +690,8 @@ mod tests {
         assert_eq!(c.provider, None);
         assert!(c.problems(true).is_empty(), "nothing is checked while off");
         let text = toml::to_string(&c).unwrap();
-        assert!(!text.contains("country_code"), "{text}");
+        assert!(!text.contains("default_country"), "{text}");
+        assert!(!text.contains("country_code ="), "{text}");
     }
 
     #[test]
@@ -640,5 +845,112 @@ mod tests {
         assert!(!is_e164("+04155552671"));
         assert!(!is_e164("+1415555267100000"));
         assert!(!is_e164("+1 415 555 2671"));
+    }
+}
+
+#[cfg(test)]
+mod destination_tests {
+    use super::*;
+
+    fn cfg(f: impl FnOnce(&mut SmsConfig)) -> SmsConfig {
+        let mut c = SmsConfig {
+            enabled: true,
+            provider: Some(SmsProviderKind::Log),
+            ..SmsConfig::default()
+        };
+        f(&mut c);
+        c
+    }
+
+    #[test]
+    fn the_defaults_allow_every_destination_and_keep_the_old_ceiling() {
+        let c = SmsConfig::default();
+        assert_eq!(c.check_destination("+919876543210"), Ok(None));
+        assert_eq!(c.check_destination("+14155550100"), Ok(None));
+        assert_eq!(c.hourly_ceiling, crate::protection::SMS_HARD_CEILING);
+        assert!(!c.fail_open_when_cache_down);
+        assert!(c.destination_problems().is_empty());
+    }
+
+    #[test]
+    fn an_allow_list_names_the_countries_and_a_blocked_prefix_wins() {
+        let c = cfg(|c| {
+            c.allowed_country_codes = vec!["91".into(), "+1".into()];
+            c.blocked_prefixes = vec!["+1900".into(), "91140".into()];
+        });
+        assert_eq!(c.check_destination("+919876543210"), Ok(Some("91".into())));
+        assert_eq!(c.check_destination("+14155550100"), Ok(Some("1".into())));
+        assert_eq!(
+            c.check_destination("+447700900123"),
+            Err(DestinationRefused::CountryNotAllowed)
+        );
+        assert_eq!(
+            c.check_destination("+19005551234"),
+            Err(DestinationRefused::BlockedPrefix)
+        );
+        assert_eq!(
+            c.check_destination("+911401234567"),
+            Err(DestinationRefused::BlockedPrefix)
+        );
+        for bad in ["14155550100", "+", "+1415abc", ""] {
+            assert_eq!(
+                c.check_destination(bad),
+                Err(DestinationRefused::Malformed),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_names_its_country_even_without_an_allow_list() {
+        let c = cfg(|c| c.country_hourly_limits = [("1".to_string(), 200)].into());
+        assert_eq!(c.check_destination("+14155550100"), Ok(Some("1".into())));
+        assert_eq!(c.country_limit("1"), Some(200));
+        assert_eq!(c.check_destination("+919876543210"), Ok(None));
+        assert_eq!(c.country_limit("91"), None);
+    }
+
+    #[test]
+    fn bad_policy_refuses_boot() {
+        let c = cfg(|c| {
+            c.allowed_country_codes = vec!["0".into(), "9199".into(), "91".into(), "x".into()];
+            c.blocked_prefixes = vec!["+".into(), "12a".into()];
+            c.country_hourly_limits = [("1".to_string(), 0)].into();
+            c.hourly_ceiling = 0;
+        });
+        let problems = c.problems(false).join("\n");
+        for needle in [
+            "allowed_country_codes entry \"0\"",
+            "allowed_country_codes entry \"9199\"",
+            "allowed_country_codes entry \"x\"",
+            "blocked_prefixes entry \"+\"",
+            "blocked_prefixes entry \"12a\"",
+            "country_hourly_limits[\"1\"] must be above 0",
+            "hourly_ceiling must be above 0",
+        ] {
+            assert!(problems.contains(needle), "{needle}\n{problems}");
+        }
+        let overlap = cfg(|c| c.allowed_country_codes = vec!["1".into(), "123".into()]);
+        assert!(overlap.problems(false).join("\n").contains("overlap"));
+    }
+
+    #[test]
+    fn the_environment_overrides_the_file() {
+        let mut c = SmsConfig::default();
+        let env = |k: &str| match k {
+            "SMS_ALLOWED_COUNTRY_CODES" => Some(" 91, 1 ".to_string()),
+            "SMS_BLOCKED_PREFIXES" => Some("+1900,+1976".to_string()),
+            "SMS_HOURLY_CEILING" => Some("750".to_string()),
+            "SMS_COUNTRY_HOURLY_LIMITS" => Some("1=200, 91=500".to_string()),
+            "SMS_FAIL_OPEN_WHEN_CACHE_DOWN" => Some("true".to_string()),
+            _ => None,
+        };
+        c.apply_env(&env);
+        assert_eq!(c.allowed_country_codes, ["91", "1"]);
+        assert_eq!(c.blocked_prefixes, ["+1900", "+1976"]);
+        assert_eq!(c.hourly_ceiling, 750);
+        assert_eq!(c.country_hourly_limits["1"], 200);
+        assert_eq!(c.country_hourly_limits["91"], 500);
+        assert!(c.fail_open_when_cache_down);
     }
 }

@@ -163,7 +163,12 @@ security.scim_enabled	type=bool env=SCIM_ENABLED default=false
 security.test_account_register	type=bool env=AUTH_ENABLE_UNVERIFIED_REGISTER default=false
 server.host	type=string env=HOST default=-
 server.port	type=int env=PORT default=-
+sms.allowed_country_codes	type=list env=SMS_ALLOWED_COUNTRY_CODES default=[]
+sms.blocked_prefixes	type=list env=SMS_BLOCKED_PREFIXES default=[]
+sms.country_hourly_limits	type=table env=SMS_COUNTRY_HOURLY_LIMITS default={}
 sms.enabled	type=bool env=SMS_ENABLED default=false
+sms.fail_open_when_cache_down	type=bool env=SMS_FAIL_OPEN_WHEN_CACHE_DOWN default=false
+sms.hourly_ceiling	type=int env=SMS_HOURLY_CEILING default=2000
 sms.message	type=string default="{code} is your {product} verification code. It expires in {minutes} minutes."
 sms.message_central.account_country	type=string env=MESSAGE_CENTRAL_COUNTRY default=""
 sms.message_central.api_base	type=string default="https://cpaas.messagecentral.com"

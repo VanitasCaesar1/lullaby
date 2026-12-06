@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::security_alert_tests::{mail_config, mail_stub};
 use crate::client_ip::{CLIENT_IP_HEADER, CLIENT_IP_SOURCE_HEADER};
-use crate::protection::{self, Ctx, Send, Who};
+use crate::protection::{self, Ctx, Who};
 use crate::test_support::{
     app_for, request_json_with, test_database_url, test_redis, test_state_with_cache, TestRedis,
 };
@@ -21,6 +21,7 @@ use crate::AppState;
 
 const OPERATOR: &str = "ops@example.invalid";
 const TTL: u64 = 7200;
+const PHONE: &str = "+919876543210";
 
 /// Operator alerts have no account to tell them apart by, and the audit table is shared, so the
 /// tests of this module run one at a time and each reads only what was written since it began.
@@ -152,8 +153,8 @@ async fn spike_alert_is_not_repeated_within_30_minutes() {
     assert_eq!(spikes(&state, since, "signin_spike").await.len(), 1);
     // Failures and sends are two signals, each with its own 30 minutes.
     set_current(&redis, "glob_send", 100).await;
-    protection::count_send(&state, Send::Email).await;
-    protection::count_send(&state, Send::Email).await;
+    protection::count_email_send(&state).await;
+    protection::count_email_send(&state).await;
     let all = spikes(&state, since, "signin_spike").await;
     assert_eq!(all.len(), 2);
     let signals: Vec<_> = all
@@ -170,13 +171,9 @@ async fn otp_send_spike_counts() {
     };
     set_current(&redis, "glob_send", 100).await;
     // Every kind of send counts, the e-mail ones too.
-    for send in [
-        Send::Email,
-        Send::SignInSms,
-        Send::ResetSms,
-        Send::RecoverySms,
-    ] {
-        protection::count_send(&state, send).await;
+    protection::count_email_send(&state).await;
+    for _ in 0..3 {
+        protection::admit_sms(&state, PHONE).await.unwrap();
     }
     let raised = spikes(&state, since, "signin_spike").await;
     assert_eq!(raised.len(), 1);
@@ -213,10 +210,10 @@ async fn sms_over_the_alert_level_raises_one_operator_alert() {
     let key = protection::glob_key("glob_sms", hour);
     // No history: the alert level is the floor, 500.
     redis.cache.set(&key, "499", 2 * 86_400).await.unwrap();
-    protection::count_send(&state, Send::SignInSms).await; // 500: at the floor
+    protection::admit_sms(&state, PHONE).await.unwrap(); // 500: at the floor
     assert!(spikes(&state, since, "sms_budget").await.is_empty());
-    protection::count_send(&state, Send::SignInSms).await; // 501
-    protection::count_send(&state, Send::ResetSms).await;
+    protection::admit_sms(&state, PHONE).await.unwrap(); // 501
+    protection::admit_sms(&state, PHONE).await.unwrap();
     let raised = spikes(&state, since, "sms_budget").await;
     assert_eq!(raised.len(), 1);
     assert_eq!(raised[0].metadata.as_ref().unwrap()["signal"], "sms");
@@ -237,26 +234,46 @@ async fn sms_over_the_alert_level_raises_one_operator_alert() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sms_ceiling_refuses_reset_and_recovery_sends_but_only_delays_sign_in_sends() {
-    let Some((state, redis, _since, _turn)) = fixture().await else {
+async fn sms_ceiling_refuses_every_sms_send_with_retry_after() {
+    let Some((_state, redis, _since, _turn)) = fixture().await else {
         return;
     };
+    // SMS on (a gateway nobody listens on: nothing here is sent), or there is no budget to read.
+    let state = test_state_with_cache(redis.cache.clone(), |c| {
+        c.security.platform_alert_email = OPERATOR.into();
+        c.sms.enabled = true;
+        c.sms.provider = Some(lullaby_common::SmsProviderKind::Webhook);
+        c.sms.webhook.url = "http://127.0.0.1:9/sms".into();
+        c.sms.webhook.secret = "a-test-signing-secret-of-32-bytes!!".into();
+    })
+    .await;
     let key = protection::glob_key("glob_sms", protection::sms_hour());
-    redis.cache.set(&key, "1999", 2 * 86_400).await.unwrap();
-    assert_eq!(
-        protection::sms_ceiling(&state).await,
-        None,
+    redis.cache.set(&key, "1998", 2 * 86_400).await.unwrap();
+    assert!(
+        protection::sms_ceiling(&state).await.is_none(),
         "below the ceiling"
     );
-    // The send that reaches 2,000 is the last one: a sign-in send is delayed, never refused.
-    protection::count_send(&state, Send::SignInSms).await;
-    let wait = protection::sms_ceiling(&state)
+    // The send that reaches 2,000 is the last one.
+    protection::admit_sms(&state, PHONE).await.unwrap();
+    protection::admit_sms(&state, PHONE).await.unwrap();
+    let refusal = protection::sms_ceiling(&state)
         .await
         .expect("at the ceiling");
-    assert!((1..=3600).contains(&wait), "{wait}");
+    assert_eq!(refusal.error_code(), crate::error::ErrorCode::RateLimited);
+    let err = protection::admit_sms(&state, PHONE)
+        .await
+        .expect_err("a sign-in send past the ceiling is refused, not delayed");
+    assert_eq!(err.error_code(), crate::error::ErrorCode::RateLimited);
 
     let app = app_for(state.clone()).await;
     let from = |ip: &'static str| [("x-real-ip", ip)];
+    let retry_after = |res: &crate::test_support::TestResponse| -> u64 {
+        res.headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .expect("Retry-After")
+    };
     // Reset: 429 with Retry-After, before any lookup or provider call.
     let res = request_json_with(
         &app,
@@ -267,13 +284,7 @@ async fn sms_ceiling_refuses_reset_and_recovery_sends_but_only_delays_sign_in_se
     )
     .await;
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.text());
-    let retry: u64 = res
-        .headers
-        .get(header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .expect("Retry-After");
-    assert!((1..=3600).contains(&retry));
+    assert!((1..=3600).contains(&retry_after(&res)));
     // Recovery: the same, whatever the attempt id says.
     let res = request_json_with(
         &app,
@@ -285,16 +296,6 @@ async fn sms_ceiling_refuses_reset_and_recovery_sends_but_only_delays_sign_in_se
     .await;
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.text());
     assert!(res.headers.get(header::RETRY_AFTER).is_some());
-    // Sign-in sends: not refused (the provider is not configured here, which is a 503).
-    let res = request_json_with(
-        &app,
-        Method::POST,
-        "/otp/send",
-        &json!({"identifier": "+919876543210"}),
-        &from("198.51.100.23"),
-    )
-    .await;
-    assert_ne!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.text());
 }
 
 #[tokio::test(flavor = "multi_thread")]
