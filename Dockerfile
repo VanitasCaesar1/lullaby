@@ -6,7 +6,7 @@
 # Example stack: deploy/docker-compose.yml. Configuration: site/content/docs/getting-started/configuration.mdx.
 
 # ── Stage 1: Build the web app (hosted sign-in, account pages, console) ─────
-FROM node:22-alpine AS web-builder
+FROM node:25-alpine AS web-builder
 
 WORKDIR /build
 COPY web/ ./web/
