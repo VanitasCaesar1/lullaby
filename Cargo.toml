@@ -12,6 +12,8 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
 license = "Apache-2.0"
+# The crates are built into the server and image, never published to crates.io.
+publish = false
 # `Link: <...>; rel="deprecation"` points into this repository (crates/api/src/deprecation.rs).
 repository = "https://github.com/VanitasCaesar1/Lullaby"
 
