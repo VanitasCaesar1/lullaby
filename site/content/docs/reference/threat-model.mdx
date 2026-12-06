@@ -1,0 +1,202 @@
+---
+title: "Threat model"
+description: "What Lullaby protects, who might attack it, the controls in the code, what an operator must do, and the gaps that are still open."
+---
+
+This page is for a security reviewer or auditor. It lists what Lullaby protects, where trust changes, who may attack
+it, and the control for each threat, with the file or route to check. It describes the code on the `main` branch. For
+integration advice see [Security](./security.mdx). Report a flaw as described in
+[Reporting a vulnerability](#reporting-a-vulnerability).
+
+Controls are quoted from the code and the other docs pages. Where a claim could not be checked in code, the text says
+so. Thresholds in `crates/common/src/protection.rs` are first guesses with no traffic behind them.
+
+## Scope and assets
+
+In scope: the `lullaby` server, the hosted sign-in, account and console pages, the migrations, `@lullaby/auth-client`,
+the `Dockerfile` and the example stack in `deploy/`. Out of scope: the operator's reverse proxy, database, cache and
+network, and the apps that connect over OAuth 2.0 (their own flaws are theirs).
+
+| Asset | What it is | Where it lives | Loss means |
+|---|---|---|---|
+| Accounts and sign-in methods | Passwords (Argon2id), passkeys, TOTP secrets, backup codes, verified phone and email, social and SSO links | Postgres | Someone signs in as the person |
+| Access and ID tokens | RS256 JWTs signed by the key ring (`crates/auth/src/key_ring.rs`) | The client; stored hashes in Postgres | Calls to an app or the API as the person, until expiry or revocation |
+| Refresh tokens | Opaque, stored as hashes, in token families | Postgres | Long-lived access as the person |
+| Authorization codes | One-time, stored as SHA-256 hashes (`crates/storage/src/codes.rs`) | Postgres | A token, if PKCE is not also broken |
+| Signing keys | RS256 keys, sealed at rest | Postgres | Forged tokens for every app that trusts the issuer |
+| Client secrets and API keys | `lsk_`, `lsm_`, `lsa_`, `lscim_` secrets and OAuth client secrets, stored as digests | Postgres | Machine access with the key's scopes |
+| Secrets for outbound calls | Webhook secrets, log-stream secrets, SSO and SAML configuration, SAML SP keys, message provider credentials | Postgres, sealed | Forged webhooks, impersonation of the service to an IdP or provider |
+| Audit log | `audit_logs`, hash chained | Postgres | Loss of the record of who did what |
+| Personal data | Names, email addresses, phone numbers, device and sign-in history, user metadata | Postgres | Privacy harm to the people who sign in |
+| Operator configuration | `config.toml`, environment variables, `SECRETS_MASTER_KEYS`, `PROTECTION_KEY`, provider credentials | The deployment | Everything above |
+
+## Trust boundaries
+
+Mermaid is not rendered by this site, so the boundaries are a table. Each row is a place where data or authority
+crosses from a less trusted party to Lullaby (or back).
+
+| Boundary | Crosses in | Trust given | Main controls |
+|---|---|---|---|
+| Browser (hosted pages) | Form posts, cookies, redirects | None until a session cookie or credential is proved | `__Host-` cookie, origin check, CSP, rate limits |
+| Native apps | Authorization code with PKCE, refresh tokens | Public clients hold no secret | PKCE S256, exact redirect matching, loopback exception |
+| Third-party apps (OAuth clients) | `/authorize`, `/token`, `/userinfo` | Only what the client registered and the person consented to | Redirect URI rules, scopes, client secret check |
+| Operator admins (console) | `/admin/*` with a cookie session | Console role, then step-up for risky actions | Console roles, step-up proofs, audit |
+| Machine clients | Management API keys, SCIM tokens, `/internal/*` machine tokens | The scopes of the key or token | Scoped keys, per-token rate limits, step-up scopes |
+| Upstream identity providers | OIDC ID tokens, SAML responses, social profiles, LDAP binds | Only a verified signature from a configured issuer | Signature and audience checks, replay claim, first-link proof |
+| Message providers | Outbound SMS and email, delivery receipts | They see the codes and the addresses | Budgets, keyed counters, sealed credentials |
+| Postgres and the cache | Everything stored | Trusted to store, not to be read freely | Hashes, sealed columns, append-only audit |
+| Webhook receivers | Outbound signed POSTs | None | HTTPS only, resolver guard, Standard Webhooks signature |
+
+## Actors
+
+| Actor | Can do | Cannot do (by design) |
+|---|---|---|
+| Unauthenticated internet attacker | Call public routes, guess credentials, request codes, start flows, send crafted SAML or OIDC input | Read any account data without a credential |
+| Malicious or compromised third-party app | Hold a registered client, request scopes, redirect people to its own URIs, keep tokens it was given | Receive a code at an unregistered redirect URI, or use its tokens on Lullaby's own account routes, which accept only tokens addressed to Lullaby or a first-party client (`AppState::verify_own_bearer`, [Access token audience](./security.mdx#access-token-audience)) |
+| Holder of a stolen access or refresh token | Call APIs as the person until expiry or revocation; use the refresh token once | Spend a step-up proof, change a factor, delete the account, or merge accounts without a second proof |
+| Malicious organization admin | Manage members, SSO, SCIM and webhooks of their own organization | Act in another organization (routes check the organization id), or change SSO, SCIM or webhook settings without an anchored step-up |
+| Compromised upstream IdP | Assert any identity for its own organization | Skip the first-link proof for an existing account, or act in another organization (documented in [SSO](../enterprise/sso.mdx); not re-traced here) |
+| SMS-pumping fraudster | Trigger code sends to numbers they profit from | Send past the per-address limits, per-number budgets and the hourly ceiling |
+| Someone with read access to the database | Read every table | Redeem a code, API key or refresh token (hashes only), or read TOTP, webhook or signing secrets without the master keys |
+
+Someone with write access to the database, or with the master keys, is outside the model: they can do what the service
+can. The controls for them are the audit chain (tamper evidence) and operator duties below.
+
+## Threats per boundary
+
+Each threat has the control in Lullaby and what the operator must do. STRIDE letters: **S** spoofing, **T** tampering,
+**R** repudiation, **I** information disclosure, **D** denial of service, **E** elevation of privilege.
+
+### Tokens: theft and replay (S, E)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A stolen access token is replayed against an app | Tokens are RS256, verified by `kid` with no fallback key (`crates/auth/src/key_ring.rs`); verification requires the `aud` claim to be an expected audience (`crates/auth/src/jwt.rs`); lifetimes are short | Keep access token lifetime short. Have each API check `aud` and `iss` |
+| A stolen refresh token is replayed | `POST /refresh` and the refresh grant at `POST /token` claim the token atomically in one transaction with a row lock and a spent-token record; replaying a spent token revokes the whole family (`SessionStore::rotate_refresh` in `crates/storage/src/sessions.rs`, `crates/api/src/handlers/refresh.rs`, `crates/api/src/handlers/token.rs`). A refresh token is bound to its client, and a refresh can't widen the original scopes | Leave `rotate_refresh_tokens` on for public clients |
+| An authorization code is intercepted or used twice | Codes are stored as SHA-256 hashes and consumed by one `UPDATE ... WHERE used = FALSE AND expires_at > NOW() RETURNING` (`crates/storage/src/codes.rs`); PKCE accepts only `S256` (`crates/auth/src/pkce.rs`) | Require PKCE for every client |
+| A token must be cut off | Sign-out revokes the refresh token; `/sessions/:id` and `/sessions/revoke-all` end sessions; suspension revokes sessions; revoked and retired signing keys stop verifying | Revoke on offboarding. Rotate signing keys after a suspected leak (console, Owner role) |
+
+### Account takeover (S, E)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A stolen session changes the credentials | Sensitive routes need a step-up proof: five minutes, one use, bound to the user, session and purpose, passwords never accepted (`crates/common/src/step_up.rs`, [Step-up](../concepts/step-up.mdx)). Factor changes accept only an app or passkey, never a code | Keep a second factor on every admin |
+| Merging an attacker's account into the victim's | `POST /merge/initiate` spends an `account_merge` proof; the donor's own code is needed at `/merge/confirm`; a donor with a console role is refused (`crates/api/src/handlers/merge.rs`) | None |
+| Recovery by SIM swap plus mailbox takeover | An account with an app or passkey needs two different proofs; phone or email verified in the last 7 days does not count; without a backup code, factor removal waits 72 hours while the owner is told and can cancel (`recovery_ladder.rs`, `recovery_hold.rs`) | Make sure account emails can be sent (the notices are the control) |
+| Email or phone change to take over | Step-up for `email_change` and `phone_change`; changing a verified-domain address ends SSO links for that organization | None |
+| Account enumeration | Recovery and `/identify` answer alike whether or not the account exists (`recovery_ladder.rs`) | Keep the `lookup` rate tier on |
+| SSO session used outside its organization | A session bound to an organization's IdP is checked against the route policy table, deny by default; the server refuses to start when a route lacks a declaration (`crates/api/src/route_policy.rs`) | None |
+
+### Credential stuffing and brute force (S, D)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| Guessing passwords | Per-account lockout with progressive delay (`crates/common/src/lockout.rs`, `[security] max_login_attempts`); per-address rate tiers (`auth` is 10 a minute); a passkey still works on a locked account | Tune the lockout settings |
+| Stuffing across many accounts | Signals S1 to S7 count accounts per address and device, addresses per account, wrong codes and identifiers; a tripped request waits before the credential is checked, and a correct credential is never refused (`crates/common/src/protection.rs`, `crates/api/src/protection.rs`) | Set `PROTECTION_KEY`; set `TRUSTED_PROXY_CIDRS` so limits see real client addresses; read the `Security.*` audit keys |
+| Breached passwords | New passwords are checked with Have I Been Pwned (k-anonymity); a breached password forces the second factor (`crates/auth/src/breach.rs`) | Choose `breach_check_mode` |
+| Bots | Turnstile captcha on the costly start endpoints, when configured | Configure it and `TURNSTILE_SECRET` |
+| Counter store leaks addresses or numbers | Counter keys are `HMAC-SHA-256(PROTECTION_KEY, domain \|\| value)`; the cache read fails open, so the lockout book in Postgres is the first line | Use a cache that is not reachable from the internet |
+
+### SMS pumping and toll fraud (D, financial)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| Triggering many code sends | `otp` tier of 5 a minute per address; per-number budgets; S7 alerts operators when sends in an hour pass a multiple of the recent median; a hard ceiling of 2,000 sign-in SMS per hour refuses further sends (`SMS_HARD_CEILING`, `sms_ceiling` in `crates/api/src/protection.rs`) | Set `PLATFORM_ALERT_EMAIL`; replace the ceiling with about three times your real peak; set spend caps at the provider |
+| Sends to premium or high-cost countries | No country allow-list yet (see gaps) | Restrict countries at the provider |
+
+### SSRF (I, E)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A webhook or log-stream URL points inside the network | `https` only, no credentials, no forbidden IP literal; a resolver drops private, loopback, link-local, metadata and reserved addresses for every connection, so DNS rebinding fails; no proxy; no redirects (`crates/auth/src/net_guard.rs`). Webhooks may use loopback so developers can test; log streams may not | Do not give untrusted people the webhook permission. Also block egress to internal ranges at the network |
+| IdP metadata or an OIDC issuer points inside the network | SAML metadata fetch refuses non-https URLs and private addresses (`crates/auth/src/saml.rs`); upstream OIDC refuses non-https and private targets and checks resolved addresses (`crates/auth/src/upstream_oidc.rs`) | Same network egress rule |
+| A message provider endpoint is set to an internal URL | `crates/api/src/handlers/messaging_admin.rs` uses the guard module. Not checked end to end for every provider type | Only Owners and the setup flow can set providers; keep that role small |
+
+### XSS and CSRF on hosted pages and the console (T, I, E)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| Script injection | Default CSP: `default-src 'self'`, scripts from self and Turnstile only, `frame-ancestors 'none'`, `base-uri 'self'`, plus `nosniff` and a referrer policy (`crates/api/src/security_headers.rs`); user strings are stripped of HTML with `ammonia` (`crates/api/src/sanitize.rs`) | Do not loosen the CSP at the proxy. `style-src` allows `'unsafe-inline'` |
+| Cookie theft | The console and setup cookies are `__Host-` prefixed, `HttpOnly`, `Secure`, `SameSite=Strict` (`crates/api/src/cookies.rs`) | Serve over HTTPS only |
+| CSRF on cookie-authenticated routes | A same-origin check against the issuer origin, on top of `SameSite=Strict` (`crates/api/src/web_session.rs`, `origin_allows`); a failure is `origin_refused` | Keep `jwt.issuer` equal to the public origin |
+| Hostile custom CSS | Custom CSS loads on the hosted pages only, never in the console or account pages; it is served from Lullaby in its own cascade layer, may select only the branding contract's names and load nothing from elsewhere, and a failed check is refused with `400 invalid_branding` ([Branding](../operations/branding.mdx), `site/content/docs/design/branding.mdx`) | Only trusted admins edit branding |
+| Clickjacking | `frame-ancestors 'none'` and frame options | None |
+
+### SAML signature wrapping and XXE (S, T, I)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| Signature wrapping | Lullaby does not verify XML signatures itself. `samael` with libxmlsec1 reduces the response to its signed part; the wrapper adds RSA-SHA2 and ECDSA-SHA2 only (no SHA-1), at least one IdP certificate, `InResponseTo` pinned to our request, a required audience and assertion ID, 3 minutes of skew, and a 256 KiB cap (`crates/auth/src/saml.rs`) | Pin the IdP certificate. Rebuild the image when libxmlsec1 gets a fix |
+| Assertion replay | The assertion ID is claimed in the cache; a second use is refused (`crates/api/src/handlers/sso_saml.rs`) | Use a cache that persists across replicas |
+| XXE | Parsing is done by libxml2 inside `samael`. The code has no test or setting for entity expansion or DTDs. This is not verified here | An auditor should test it against the pinned `samael` and libxml2 versions |
+
+### Open redirect and redirect URI matching (S, I)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A code is sent to an attacker's URI | Registration refuses fragments, credentials, wildcards and `javascript:`, `data:` and `file:`; web clients use `https`; matching is exact string comparison, except the RFC 8252 loopback port for native and public clients (`crates/common/src/redirect_uri.rs`) | Register full URIs. Do not register loopback URIs for web clients |
+| Open redirect after sign-in | Authorize requests are matched against the client's registered URIs | Review any custom `redirect` parameter your own pages add |
+
+Other redirect parameters (for example a post-sign-in `redirect`) were not traced end to end across every handler.
+
+### Tampering with the audit log (T, R)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| An app or admin edits or deletes audit rows | A trigger makes `audit_logs` append-only; rows younger than 365 days cannot be deleted; each row stores `hash = sha256(prev_hash \|\| canonical_json(row))` (`migrations/001_baseline.sql`, `crates/storage/src/audit.rs`); `GET /admin/audit/verify` walks the chain and reports the first break | Run the verify route on a schedule. Stream the log to a store the database owner cannot edit (log streams). Grant the database role no superuser rights: a maintenance setting in the trigger can switch it off |
+
+### Secrets at rest (I)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A database dump gives secrets | TOTP secrets, backup codes, webhook, log-stream and message provider secrets, SSO and SAML configuration, SAML SP keys and signing keys are sealed with AES-256-GCM, a random nonce per value and the row's purpose as associated data, so a copied blob fails on another row (`crates/common/src/crypto.rs`, `crates/storage/src/secrets.rs`). Codes, API keys and refresh tokens are stored as hashes (`crates/auth/src/api_key.rs`) | Set `SECRETS_MASTER_KEYS` (production start reports it missing). Keep the keys outside the database host's backups |
+| A master key leaks | Rotation: put the new key first, keep the old, run `POST /admin/secrets/rotate`, check `GET /admin/secrets/status`, then drop the old key | Rotate on a schedule and after any suspected leak. Rows written before sealing was on stay plaintext until a rotation rewrites them |
+| Logs leak personal data | Counter keys and logs carry keyed hashes, not raw values; the Rust rules ban PII in logs (`site/content/docs/contributing/rust-rules.mdx`) | Protect log storage |
+
+### Machine clients and admins (S, E)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A stolen management key | Keys hold scopes by area; a step-up gated action needs the matching scope; only a digest is stored (`crates/api/src/management_keys.rs`, `crates/auth/src/api_key.rs`) | Give the narrowest scopes; rotate; keep keys out of source |
+| A compromised console session | Console roles; step-up for destructive actions; impersonation is audited and limited (`crates/api/src/middleware.rs`, `admin_middleware`) | Require a factor for every admin |
+| SCIM abuse | SCIM tokens have their own rate limit (600 a minute per token, 1,200 per directory) | Scope tokens to one directory |
+
+### Denial of service (D)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| Argon2 exhaustion | Argon2id at 19,456 KiB, 2 iterations; a semaphore caps concurrent hashes (`crates/auth/src/password.rs`); parameters in stored hashes are capped | Size the semaphore to your CPU |
+| Request floods | Tiers per address (`auth` 10, `otp` 5, `lookup` 20, `token` 30, `sso` 120, `general` 60 a minute); counts in the cache with a local fallback ([Rate limiting](../operations/rate-limiting.mdx)) | Limit volume at the proxy. Volume attacks are out of scope here |
+| Large SAML bodies | 256 KiB cap before decoding | None |
+
+### Supply chain (T)
+
+| Threat | Control | Operator duty |
+|---|---|---|
+| A vulnerable dependency | CI runs `cargo audit`; each waiver is in `.cargo/audit.toml` with its reasoning; the lockfile is committed | Rebuild and redeploy on advisories. Pin the image by digest |
+| A tampered build | The `Dockerfile` builds from the repository | Build from a tagged release. Release signing and an SBOM are not described on this page |
+
+## Known gaps and accepted risks
+
+These were found or confirmed in a security review in December 2026. They are open on `main` unless the text says
+they are being fixed.
+
+- **SMS destinations.** SMS sending has budgets and an hourly ceiling, but the ceiling delays sends rather than
+  refusing them, the budget check lets sends through when the cache is unavailable, and there is no country
+  allow-list or premium-prefix block.
+- **Consent for upstream sign-in.** Social and upstream browser sign-in for third-party apps does not show the consent
+  screen.
+- **LDAP TLS settings.** The `danger_accept_invalid_certs` and `ca_cert_path` settings are stored but not applied
+  (`crates/auth/src/ldap.rs`). Use a network you trust for LDAP until this is fixed.
+- **XXE.** Not verified, as noted above.
+- **`rsa` timing advisory (RUSTSEC-2023-0071).** Waived in `.cargo/audit.toml`: the `rsa` crate is used only to sign
+  RS256 access tokens with a local key, and the attack needs an oracle that decrypts attacker-chosen ciphertexts, which
+  this service never offers. `rsa` 0.10 carries the fix; moving to it is planned. Four other advisories are
+  waived in the same file with their own reasoning.
+- **Abuse thresholds.** The values in `crates/common/src/protection.rs` have no production traffic behind them.
+
+## Reporting a vulnerability
+
+Report privately through GitHub: [open a private vulnerability report](https://github.com/VanitasCaesar1/lullaby/security/advisories/new).
+Do not open a public issue or pull request. The scope, response time and supported versions are in
+[`SECURITY.md`](https://github.com/VanitasCaesar1/lullaby/blob/main/SECURITY.md). Test only deployments you run.
