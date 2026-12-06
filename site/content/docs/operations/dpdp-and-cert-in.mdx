@@ -1,0 +1,143 @@
+---
+title: "India: DPDP and CERT-In"
+description: "A deployment guide for an operator in India, the data fiduciary, and for their auditor: what Lullaby provides, what you do, and where the gaps are."
+---
+
+This guide is not legal advice. The data fiduciary, the organization that decides why and how personal data is
+processed, is responsible for compliance. Software cannot be compliant for you. Lullaby provides technical measures a
+data fiduciary can use, and this page says which duty each one serves, where to set it up, and where it falls short.
+Check the current text of each law and rule with your counsel.
+
+The sources:
+
+- the **Digital Personal Data Protection Act, 2023** (the DPDP Act);
+- the **DPDP Rules, 2025**, notified on 13 November 2025 as G.S.R. 846(E);
+- the **CERT-In Directions of 28 April 2022**, issued under section 70B of the Information Technology Act.
+
+Rule numbers below follow the Rules as notified. Read the Rules themselves before you rely on a number.
+
+This page links to the feature pages instead of repeating them. Start with [Privacy and compliance](./privacy.mdx).
+
+## Who does what
+
+Lullaby is software you run. You are the data fiduciary for the people who sign in. A message provider or a hosting
+company that handles data for you is a data processor.
+
+| Lullaby provides | You do |
+|---|---|
+| Versioned consent notices per purpose and language, and a record of each grant and withdrawal | Write the notice text and have counsel approve it, with the items the Act and Rules require |
+| Export, account deletion, inactive-account erasure with a 48-hour notice, a rights-request queue | Decide the retention periods and legal bases, and answer each request in time |
+| Encryption of secrets at rest, step-up checks, rate limits, passkeys, a hash-chained audit log | Run the host, network, backups and key management safely; document the safeguards you chose |
+| An incident register with two configurable reporting clocks | Decide whether an incident is reportable, and file with CERT-In and the Data Protection Board yourself |
+| Log streams for the audit log to Datadog, Splunk HEC or an HTTPS endpoint | Store ICT logs for 180 days on infrastructure in India, and the logs Lullaby does not write (proxy, host, database) |
+| A minor flag with a guardian link | Decide what counts as a child, and verify the parent or guardian |
+| Nothing | Keep the records of processing and the data protection impact assessment, if you are a significant data fiduciary |
+| Nothing | Keep the list of processors, such as your SMS and email providers, and sign the contracts with them |
+| Nothing | Synchronise the clocks of every host with the NIC or NPL time servers |
+| Nothing | Publish the contact details of the person who answers questions about personal data |
+
+Lullaby does not send anything to CERT-In or the Board. It does not decide for you whether data may leave India.
+
+## Duty by duty
+
+Status means: **available**, the feature exists and you configure it; **partial**, it covers part of the duty;
+**not yet**, Lullaby has no such feature; **your duty**, it is the deployment's job and no software feature fits. A "not yet" is a gap you cover with your own process. Statuses describe the
+code at the time of writing; check the changelog of the version you run.
+
+| Duty | Source | Lullaby feature, and where | Your action | Status |
+|---|---|---|---|---|
+| Notice before or with the request for consent | DPDP Act section 5, Rules (notice) | Versioned consent notices per purpose and language, shown on the hosted pages ([Privacy](./privacy.mdx#consent-notices-and-consents), [Languages](./languages.mdx)) | Write the notice text; publish it in each language you serve | available |
+| Notice as structured text in many languages, with bulk re-notice | Rules (notice) | Notices are free text per purpose and language. Publishing a new version asks people to accept it again | Keep your own template; re-notice means a new version | partial |
+| Record of consent and withdrawal | DPDP Act sections 6 and 7 | Consent records with notice version, channel and guardian; withdrawal through `DELETE /account/consents/:purpose`; each grant is audited ([Privacy](./privacy.mdx#consent-notices-and-consents)) | Keep these records as long as you need to prove consent | available |
+| Webhooks when consent is granted or withdrawn | DPDP Act section 6 | The webhook events are listed in `contracts/hook-events.txt`; none is for consents ([Webhooks](../clients/webhooks.mdx)) | Poll the audit log or the log stream for consent events | not yet |
+| Reasonable security safeguards | DPDP Act section 8(5), Rule 6 | Secrets sealed with `SECRETS_MASTER_KEYS`, passkeys and TOTP, step-up proofs, rate limiting, protection checks ([Configuration](../getting-started/configuration.mdx), [Step-up](../concepts/step-up.mdx), [Rate limiting](./rate-limiting.mdx), [Protection](./protection.mdx)) | Harden the host, TLS, backups, database access and key custody; keep evidence | partial |
+| Access to your own data | DPDP Act section 11, Rules 13 to 14 | `GET /account/export`, audited; an `access` rights request runs it at once ([Privacy](./privacy.mdx#access-deletion-and-rights-requests)) | Answer within your own deadline; verify the person | available |
+| Correction and erasure on request | DPDP Act section 12 | `DELETE /account` through the erasure engine with a proof; `correction` and `erasure` rights requests with a 30-day `due_at` | Work the queue in the console; correct data Lullaby does not hold | available |
+| Grievance redressal | DPDP Act section 13 | `grievance` rights requests with a due date and a console queue (`/admin/rights-requests`) | Name who handles them and the time you promise | available |
+| Nomination of another person | DPDP Act section 14 | A `nomination` rights request stores the text. There is no registry of nominees and no flow that lets a nominee act | Handle nominations by hand | not yet |
+| Contact of the person who answers questions | Rule 9 | No setting. The notice text can carry it | Put the contact in each notice and on your site | not yet |
+| Erase data when the purpose ends, with 48 hours of notice | DPDP Act section 8(7), Rule 8 and its Third Schedule | `inactive_accounts` retention class: notice by email, then erasure unless the person signs in ([Privacy](./privacy.mdx#erasure)). Off by default | Set a period for each class of account | partial |
+| Inactivity notice to a phone-only account | Rule 8 | The notice goes by email to an account with a verified email. An account with only a phone gets none | Add a verified email at sign-up, or send your own notice | not yet |
+| Keep logs of processing for at least a year | Rule 8(3) | `audit_log` and `login_history` keep at least 365 days or forever ([Privacy](./privacy.mdx#retention)). No single setting covers every log | Keep your own logs of processing for a year; stream the audit log out | partial |
+| Audit of reads of personal data in the console and management API | Rule 6 | Changes are audited. Reads are not, except exports and other disclosures ([Privacy](./privacy.mdx#audit-log)) | Limit console roles; review who has them | not yet |
+| Stop erasure while a legal duty or order applies | DPDP Act section 17 | No legal hold. A pending erasure job can be cancelled (`POST /admin/erasure-jobs/:id/cancel`) | Cancel the job and record why, outside Lullaby | not yet |
+| Report a breach to the Board and to affected people | DPDP Act section 8(6), Rule 7 | The incident register records the incident, the clocks and the dates you reported and notified ([Privacy](./privacy.mdx#incident-register)). No notice goes out | File with the Board yourself, inform each person, keep the record | partial |
+| Detailed report to the Board within 72 hours | Rule 7(2) | `regulator_report_hours` defaults to 72 and flags `overdue`. There is no export laid out for the Board | Write the report; copy fields from the register | partial |
+| Notice to affected people | Rule 7 | No bulk notice. `users_notified_at` records the date you set | Send it with your email or SMS channel | not yet |
+| Report to CERT-In within 6 hours | CERT-In Directions | `authority_report_hours` can be set to 6; the register shows the deadline and `overdue` | Set `authority_report_hours = 6`; file with CERT-In | available |
+| Keep ICT logs 180 days in India | CERT-In Directions | Log streams push the audit log to an endpoint you choose ([Developer guide](../guides/developer-guide.mdx#log-streams)). They do not carry host or proxy logs | Choose a sink in India; keep other logs there too | partial |
+| Synchronise clocks | CERT-In Directions | None. Lullaby uses the host clock | Point every host at the NIC or NPL time servers | your duty |
+| Verifiable consent for a child | DPDP Act section 9, Rule 10 | A minor flag and a linked guardian account; a minor cannot grant consent until one is linked ([Privacy](./privacy.mdx#minors)). Nothing verifies who the guardian is | Choose and run a verification method | not yet |
+| People with a disability and a lawful guardian | Rule 11 | The same guardian link applies | Decide when it applies, and how you check | not yet |
+| Consent managers | DPDP Act section 6, Rules | Lullaby does not register as one or integrate one | Decide whether you accept consents through one | not yet |
+
+The two "available" rows about the clock mean the setting exists. They do not mean you have met the duty.
+
+## Configuration checklist for a deployment in India
+
+Do these before you take real users. Test in a staging deployment first.
+
+1. **Keys.** Set `SECRETS_MASTER_KEYS` and `PROTECTION_KEY`, and keep the keys outside the database host
+   ([Configuration](../getting-started/configuration.mdx)). Boot checks both.
+2. **Hosting.** Run Lullaby, PostgreSQL and the cache on infrastructure in India if your policy or sector rules ask for
+   it. Lullaby does not enforce a region.
+3. **Retention.** Open **Retention** in the console or call `PUT /admin/retention/:class`. Review every class
+   ([Privacy](./privacy.mdx#retention)).
+   - Keep `audit_log` and `login_history` at 365 days or longer. Lullaby refuses 1 to 364.
+   - Set a period for `inactive_accounts`, with your legal basis in the notes.
+4. **Inactive-account erasure.** Make sure every account has a verified email, since only an email carries the 48-hour
+   notice. Watch `GET /admin/erasure-jobs` for the first runs and keep the proofs.
+5. **Consent notices.** Publish a notice for each purpose in each language you serve with
+   `POST /admin/consent-notices`. Replace the seeded `/legal/<purpose>` pointers. Hindi and English hosted pages exist
+   ([Languages](./languages.mdx)); the account pages and console are English only.
+6. **Grievances.** Decide who works the `/admin/rights-requests` queue. Give those people the Support role
+   ([Admin console](./admin-console.mdx)). Print the time you promise in your notice.
+7. **Incident register.** Set both clocks in `config.toml`:
+
+   ```toml
+   [incidents]
+   authority_report_hours = 6    # CERT-In
+   regulator_report_hours = 72   # Rule 7(2) detailed report
+   ```
+
+   Record each incident when you detect it, and fill `reported_authority_at`, `reported_regulator_at` and
+   `users_notified_at` when you act ([Privacy](./privacy.mdx#incident-register)). Keep personal data out of the free text.
+8. **Log streaming.** An Owner creates a stream to a sink hosted in India, for example a Splunk HEC endpoint or your own
+   HTTPS collector ([Developer guide](../guides/developer-guide.mdx#log-streams)). Set the sink's own retention to at
+   least 180 days. Watch for a stream that shows `failing`.
+9. **Other logs.** Keep the reverse proxy, host and database logs for 180 days in India as well. Lullaby does not
+   write or ship them.
+10. **Time.** Point every host at the NIC or NPL servers with your NTP client. Check the offset in your monitoring.
+11. **Access.** Give console roles to as few people as you can. Destructive console actions ask for a step-up proof
+    ([Step-up](../concepts/step-up.mdx)); encourage passkeys for those accounts.
+12. **Processors.** List your SMS and email providers, and any log sink, in your records of processing
+    ([Messaging](./messaging.mdx)). Sign the processing contract with each.
+
+For an auditor: ask for the retention table, the exported audit log, the erasure proofs, the incident register, the
+consent notice versions, and the stream status, then compare them to the operator's written policy.
+
+## Timelines
+
+| When | What applies | What to do |
+|---|---|---|
+| Now | The CERT-In Directions are in force: 6-hour incident reports, 180-day ICT logs in India, synchronised clocks | Steps 7 to 10 above |
+| From 13 November 2026 | The provisions on consent managers are in force | Decide whether you accept consents through one |
+| From 13 May 2027 | Most duties: notice, security safeguards, breach intimation, retention and erasure with 48 hours of notice, the contact of the person who answers questions, consent for children and people with disabilities, the rights of data principals, logs kept for a year | Finish every row above before this date |
+
+The dates come from the notification of the Rules. Confirm them against the Gazette.
+
+## Other frameworks in brief
+
+**GDPR.** Consent records with notice versions, export, erasure with proof, storage limitation through the retention
+schedule, a 72-hour regulator clock and a minor flag map onto articles 5, 7, 8, 15 to 17 and 33. The controller still
+needs records of processing, a lawful basis for each purpose, a processor contract with each provider and transfer
+rules for data that leaves the EU. See [Privacy](./privacy.mdx).
+
+**SOC 2 and ISO/IEC 27001.** The hash-chained audit log, log streams, role-based console access, step-up for sensitive
+actions, encrypted secrets, rate limiting and the incident register supply evidence for access control, logging and
+incident management. The audit covers your whole organization, so you supply the policies, reviews, backups and
+change records.
+
+**NIST SP 800-63B-4.** Passkeys are the phishing-resistant option, and the one that AAL2 requires you to offer. Lullaby
+supports passkeys, TOTP and codes by email or SMS ([Two-factor](../concepts/2fa.mdx)). Offer passkeys first and
+encourage them for console roles. Codes sent by SMS are weaker; use them only where the assurance level you target allows.
