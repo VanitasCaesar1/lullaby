@@ -1,0 +1,173 @@
+---
+title: "Benchmarks"
+description: "Measure requests per second and latency per endpoint before and after a change, on the same runner, with the server on a fixed number of CPUs."
+---
+
+The benchmark measures one thing: how many requests a release build of Lullaby answers per second, and how long each
+takes, for each of seven endpoints, with the server held to two CPUs. It exists to say whether an optimisation helped
+and by how much. The target for the token, userinfo and introspect endpoints is 2.3 times the requests per second at
+the same CPU, or a p95 latency of 43% of the baseline.
+
+Two files do the work: `scripts/bench.sh` runs one build, and `.github/workflows/bench.yml` builds two refs and runs
+the script against each in one job.
+
+## Run it in GitHub Actions
+
+Open the **Benchmark** workflow, choose **Run workflow** and fill in:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `base_ref` | `main` | The baseline: a branch, tag or commit |
+| `head_ref` | the ref the run was started on | What to compare against it |
+| `duration` | `20` | Seconds measured per scenario |
+
+A push to a branch named `perf/**` starts the same run, comparing the pushed commit with `main`.
+
+The job builds both refs in release mode on one runner, then runs the base and the head, one after the other, each
+against a fresh database. The comparison table is on the run's summary page. The artifact `bench-results` holds
+`base/` and `head/` (each with `bench-results.json`, `bench-results.md` and the server's log) and `comparison.md`.
+
+The scripts that run both builds are the head's, so a base that predates them can be measured. A base that predates a
+feature the bench needs (the `[test_mode]` section, the `rotate_refresh_tokens` client setting) fails to start.
+
+Expected time: builds dominate. With a warm cache the two builds take a few minutes each; a cold cache takes 20 to 40
+minutes for both. Each run of the script then takes about four minutes (a minute of set-up and seeding, and seven
+scenarios of five seconds of warm-up and `duration` seconds measured). The job stops after 90 minutes.
+
+## Run it locally
+
+Against a server the script starts itself:
+
+```bash
+cargo build --release -p lullaby-api --bin lullaby
+LULLABY_BIN=target/release/lullaby \
+BENCH_DATABASE_URL=postgres://localhost/lullaby_test_bench \
+BENCH_PIN=0 \
+  scripts/bench.sh
+```
+
+It needs `curl`, `jq`, `openssl`, `psql`, `createdb`, `dropdb`, `redis-server`, `oha` and `nginx`, and Linux with
+`taskset` for pinning. The database name must start with `lullaby_test_`; it is dropped and created again, and the
+script refuses any other name. `BENCH_PIN=0` runs without pinning, which is what you want on a Mac or a machine with
+fewer than four CPUs; the numbers are then only good for comparing two runs on that machine with nothing else running.
+
+Results go to `bench-results.json` and `bench-results.md` (change the directory with `BENCH_OUT`), and the server's log
+beside them. To compare two builds, run the script twice with different `BENCH_OUT` and `LULLABY_BIN`, then:
+
+```bash
+scripts/bench-compare.sh base/bench-results.json head/bench-results.json
+```
+
+Against a server that is already running, set `LULLABY_URL`, `BENCH_WEB_SECRET` and `BENCH_MACHINE_SECRET` instead of
+`LULLABY_BIN`. The server must be configured like the one the script starts: see the header of `scripts/bench.sh` for
+the two clients, the test-mode identifier and the settings it needs. Never point it at a database that is not
+`lullaby_test_*`. The other settings (`BENCH_DURATION`, `BENCH_CONCURRENCY`, `BENCH_USERS`, `BENCH_ONLY` and the CPU
+lists) are listed there too.
+
+## What is set up
+
+The script starts the server with development settings (as `scripts/smoke.sh` does), a private Redis, the `log`
+providers and logging at `warn`. The password breach check is off, because it would call a public service on every
+sign-up and sign-in.
+
+It creates one person through the API: an email sign-up (test mode gives the address `bench-template@example.test` a
+fixed code), then an authorization code sign-in for the client `bench-web`. That gives it the hash the server makes of
+the password, an access token and a refresh token.
+
+Then it seeds, with SQL (`generate_series`):
+
+- 10,000 people, each with the template's password hash and a verified email credential, so each can sign in;
+- one session each, 30,000 token records (a mix of access and refresh, some expired or revoked) and 200,000 audit
+  rows, so that the tables have a realistic size. The audit rows are not chained and nothing reads them back.
+
+Then it starts nginx and runs each scenario through it.
+
+### Why nginx is in the path
+
+Lullaby limits public routes per client address, in fixed one-minute windows, and the limits have no switch
+([Rate limiting](../operations/rate-limiting.mdx)): 30 requests a minute on `/token` and `/token/introspect`, 10 on
+`/login`, 60 on discovery and the key set. `oha` sends every request from one address, so without help it would measure
+the rate limiter and read 429s. The nginx in front gives each request a random IPv6 address in `X-Real-IP`, which
+Lullaby trusts from a loopback caller, so every request has a bucket of its own. For `/login` it also replaces the body
+with one of the 10,000 seeded people, picked at random.
+
+The cost is that nginx and the extra hop sit in every measurement. They are the same for both builds, and they run on
+a CPU of their own, but the absolute numbers are lower than a direct client would see. `BENCH_PROXY=none` sends
+straight to the server; expect 429s past the limits, which show as errors.
+
+### Fixed CPU
+
+The comparison is meant to hold the CPU constant, so each process is pinned:
+
+| Process | CPUs | How |
+|---|---|---|
+| Lullaby | 0 and 1 | `taskset -c 0,1` on the server binary |
+| Postgres | 2 | `docker update --cpuset-cpus 2` on the service container (the workflow does this) |
+| Private Redis | 2 | `taskset -c 2` |
+| nginx and oha | 3 | `taskset -c 3` |
+
+The server counts its worker threads from the CPUs it may use, so it runs two. The script refuses to pin on a machine
+with fewer than four CPUs. A GitHub-hosted runner for a public repository has four; one for a private repository has
+two, and the workflow stops with an error there.
+
+## Scenarios
+
+Each scenario runs after a warm-up, then for `duration` seconds at a fixed number of connections (32; 16 for login),
+all kept alive. Closed-loop load at a fixed concurrency means the p95 latency rises and falls with throughput, so the
+two halves of the target say nearly the same thing.
+
+| Scenario | Request | What it measures | Credentials |
+|---|---|---|---|
+| `discovery` | `GET /.well-known/openid-configuration` | The cost of the framework, middleware and a small JSON answer | None |
+| `jwks` | `GET /.well-known/jwks.json` | Serving the public keys | None |
+| `userinfo` | `GET /userinfo` | Verifying the bearer's signature and claims, the token record read, and the person read | The access token from the template's sign-in |
+| `introspect` | `POST /token/introspect` | Client authentication, a token record read, building the answer | `bench-web` with Basic authentication, and the same access token |
+| `token_client_credentials` | `POST /token`, `grant_type=client_credentials` | Client authentication, signing an access token, writing its record | `bench-machine`, scope `users:read` |
+| `token_refresh` | `POST /token`, `grant_type=refresh_token` | Client authentication, the session and person reads, signing access and ID tokens, writing the token record, extending the session | `bench-web` and the template's refresh token |
+| `login` | `POST /login` | A password sign-in: Argon2id verification (19 MiB, 2 passes), the session, the audit write | A random one of the 10,000 people |
+
+Two choices to know about:
+
+- **Refresh tokens rotate by default, and `oha` cannot send a different body on each request.** A rotating refresh
+  needs a new token each time, so the bench cannot feed it. `bench-web` is declared with `rotate_refresh_tokens = false`,
+  and `token_refresh` presents the same refresh token on every request. That measures the refresh path except the
+  rotation itself (the spent-token record and the new hash). The rotating path is not covered yet; it needs a feeder
+  that hands out one pre-minted token per request.
+- **`login` is bound by Argon2, not by the server's own code.** It is reported on its own and is not part of the target.
+  Expect tens to a few hundred requests a second on two CPUs, and a p95 in the hundreds of milliseconds at 16
+  connections. A change to the hash parameters changes this number and nothing else.
+
+## Reading the results
+
+`bench-results.json` has `meta` (the refs, commit, date, `oha` version, CPU model, settings) and, for each scenario:
+
+| Field | Meaning |
+|---|---|
+| `rps` | Requests per second over the measured time |
+| `p50_ms`, `p95_ms`, `p99_ms` | Latency percentiles, in milliseconds |
+| `error_rate` | The share of requests that did not get a 2xx, or failed to connect; `status` has the counts per status code |
+| `server_cpu_ms_per_req` | CPU time the server process used (user plus system) per request; `null` when the process is not visible |
+| `requests`, `connections`, `duration_s` | What was run |
+
+The script exits with an error, after writing the files, when more than 1% of a scenario's requests failed. Do not
+read a scenario with errors: a fast 429 or 500 raises the requests per second.
+
+The comparison table puts the base and the head side by side and gives a ratio, head over base, for requests per
+second, p95 and CPU per request. Above 1 is better for requests per second; below 1 is better for latency and CPU. The
+last column judges the four scenarios of the target and says `met` when requests per second rise by 2.3 times or more,
+or p95 falls to 0.43 or less. CPU per request is the steadiest of the three, because it does not depend on how busy the
+other tenants of the machine are; when the requests per second and the CPU ratio disagree, trust the CPU.
+
+## Noise
+
+A hosted runner is a shared virtual machine. Its speed varies between runs and within one. So:
+
+- **Compare only the two result sets of one run.** Never compare a number from today's run with one from last week's,
+  or with one from your laptop.
+- The base runs first and the head second, so a slow start of the runner would favour the head. For a result that
+  matters, run the workflow again (swap the refs for one of the runs) and look for the same answer.
+- A difference under about 10% is noise. A single run is not evidence of a small gain.
+- Postgres is a container on the same machine; its pinning is on a CPU that nothing else uses, but disk and memory are
+  shared.
+- The run measures one process on two CPUs against a small dataset. It says nothing about many replicas, a larger
+  database or a network between the server and Postgres.

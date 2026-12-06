@@ -244,6 +244,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Added
 
+- A benchmark: `scripts/bench.sh` measures requests per second and latency for discovery, the key set, userinfo,
+  introspection, the token endpoint and password sign-in; the Benchmark workflow runs it on two refs in one job
+  (`site/content/docs/contributing/benchmarks.mdx`).
 - The licence: Lullaby is licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`). The crates and
   `@lullaby/auth-client` declare `Apache-2.0`, and the image carries `org.opencontainers.image.licenses`.
 - Console kit parts `RowActions` and `StatusText` (internal, not public names; the console's screens use them from phase 5b): a row's
