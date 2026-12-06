@@ -109,8 +109,10 @@ ldap.pool.idle_timeout_secs	type=int default=300
 ldap.pool.max_connections	type=int default=10
 ldap.pool.min_connections	type=int default=1
 ldap.role_mappings	type=table default={}
+ldap.tls.allow_plaintext	type=bool default=false
 ldap.tls.ca_cert_path	type=string default=""
 ldap.tls.danger_accept_invalid_certs	type=bool default=false
+ldap.tls.starttls	type=bool default=false
 ldap.url	type=string default=""
 ldap.user_search_base	type=string default=""
 ldap.user_search_filter	type=string default="(|(sAMAccountName={login})(userPrincipalName={login}))"

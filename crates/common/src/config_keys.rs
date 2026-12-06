@@ -408,6 +408,8 @@ pub const CONFIG_KEYS: &[ConfigKey] = &[
     key("ldap.pool.idle_timeout_secs", "", "int", "300"),
     key("ldap.tls.danger_accept_invalid_certs", "", "bool", "false"),
     key("ldap.tls.ca_cert_path", "", "string", "\"\""),
+    key("ldap.tls.starttls", "", "bool", "false"),
+    key("ldap.tls.allow_plaintext", "", "bool", "false"),
     key("clients[].id", "", "string", "-"),
     key("clients[].name", "", "string", "-"),
     key("clients[].type", "", "enum:public|confidential", "-"),

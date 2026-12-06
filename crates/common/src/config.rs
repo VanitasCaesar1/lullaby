@@ -83,6 +83,12 @@ mod ldap_config {
         pub danger_accept_invalid_certs: bool,
         #[serde(default)]
         pub ca_cert_path: String,
+        /// Upgrade an `ldap://` connection with STARTTLS before the bind.
+        #[serde(default)]
+        pub starttls: bool,
+        /// Allow `ldap://` with no TLS (unsafe: passwords travel in clear text).
+        #[serde(default)]
+        pub allow_plaintext: bool,
     }
 
     fn default_user_filter() -> String {

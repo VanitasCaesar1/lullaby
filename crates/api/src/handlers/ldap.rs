@@ -125,6 +125,8 @@ fn build_ldap_config(cfg: &lullaby_common::config::LdapConfigEmbed) -> LdapConfi
         tls: LdapTlsConfig {
             danger_accept_invalid_certs: cfg.tls.danger_accept_invalid_certs,
             ca_cert_path: cfg.tls.ca_cert_path.clone(),
+            starttls: cfg.tls.starttls,
+            allow_plaintext: cfg.tls.allow_plaintext,
         },
     }
 }
