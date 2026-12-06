@@ -732,8 +732,8 @@ export const securityApi = {
 // ── Credentials (Section 18: Account Integrity) ──────────────────────────────
 export const credentialsApi = {
   list: async () => listOf<Credential>(await get<unknown>('/credentials'), 'credentials'),
-  add: (credentialType: 'email' | 'phone', identifier: string) =>
-    post<Credential>('/credentials', { credential_type: credentialType, identifier }),
+  add: (credentialType: 'email' | 'phone', identifier: string, proof: { password?: string; request_id?: string; otp?: string }) =>
+    post<Credential>('/credentials', { credential_type: credentialType, identifier, ...proof }),
   remove: (id: string) => del(`/credentials/${enc(id)}`),
   setPrimary: (id: string) => put(`/credentials/${enc(id)}/primary`),
 }

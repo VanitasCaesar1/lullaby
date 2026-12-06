@@ -41,6 +41,9 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
   accept it. The tokens that the direct sign-in endpoints return (`/login`, one-time codes, passkeys, social and
   single sign-on sign-in) are addressed to the issuer, unless the client is first-party, and keep working on those
   routes. A token from the OAuth endpoints, or from `/refresh` for a session an app holds, is addressed to the app.
+- `POST /credentials` (add a sign-in email or phone) needs proof of the current sign-in in the body, as an email
+  change does: `password`, or `request_id` and `otp` from a code sent to a method the account already has. Without
+  it the answer is `400`; a wrong proof is `401`. A stolen access token alone can no longer add a sign-in method.
 
 ### Behaviour
 

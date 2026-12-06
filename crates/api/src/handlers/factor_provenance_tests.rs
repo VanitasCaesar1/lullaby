@@ -469,6 +469,13 @@ async fn a_phone_added_without_proof_is_none_and_released_by_a_code_sign_in() {
     let state = test_state().await;
     let app = app_for(state.clone()).await;
     let user = make_user(&state, UserStatus::Active, UserRole::User).await;
+    let hash = PasswordService::hash("Provenance-Proof-4711!").unwrap();
+    state
+        .storage
+        .users()
+        .set_password(user.id, &hash, None, None)
+        .await
+        .unwrap();
     let (token, _) =
         session_signed_in_with(&state, &user, &["password"], Some(FactorRef::Totp)).await;
     let phone = phone_number();
@@ -477,7 +484,7 @@ async fn a_phone_added_without_proof_is_none_and_released_by_a_code_sign_in() {
         &app,
         "/credentials",
         &token,
-        json!({ "credential_type": "phone", "identifier": phone }),
+        json!({ "credential_type": "phone", "identifier": phone, "password": "Provenance-Proof-4711!" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());

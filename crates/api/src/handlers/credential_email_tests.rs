@@ -37,6 +37,14 @@ async fn env() -> Option<Env> {
     .await;
     let app = app_for(state.clone()).await;
     let (user, token) = user_with_token(&state, UserRole::User).await;
+    // Adding a sign-in method needs the account's current password.
+    let hash = lullaby_core::PasswordService::hash(PASSWORD).unwrap();
+    state
+        .storage
+        .users()
+        .set_password(user.id, &hash, None, None)
+        .await
+        .unwrap();
     Some(Env {
         state,
         app,
@@ -45,6 +53,8 @@ async fn env() -> Option<Env> {
         token,
     })
 }
+
+const PASSWORD: &str = "Credential-Proof-4711!";
 
 fn new_address() -> String {
     format!("added-{}@example.invalid", Uuid::new_v4())
@@ -56,9 +66,46 @@ async fn add_email(env: &Env, address: &str) -> crate::test_support::TestRespons
         Method::POST,
         "/credentials",
         &env.token,
-        Some(&json!({ "credential_type": "email", "identifier": address })),
+        Some(&json!({ "credential_type": "email", "identifier": address, "password": PASSWORD })),
     )
     .await
+}
+
+#[tokio::test]
+async fn adding_a_sign_in_method_needs_the_current_password() {
+    let Some(env) = env().await else { return };
+    for (password, status) in [
+        (None, StatusCode::BAD_REQUEST),
+        (Some("not-the-password"), StatusCode::UNAUTHORIZED),
+    ] {
+        let address = new_address();
+        let mut body = json!({ "credential_type": "email", "identifier": address });
+        if let Some(p) = password {
+            body["password"] = json!(p);
+        }
+        let res = authed(
+            &env.app,
+            Method::POST,
+            "/credentials",
+            &env.token,
+            Some(&body),
+        )
+        .await;
+        assert_eq!(res.status, status, "{}", res.text());
+        // Nothing was created and nothing was mailed.
+        let creds = env
+            .state
+            .storage
+            .credentials()
+            .list_by_user(env.user.id)
+            .await
+            .unwrap();
+        assert!(
+            creds.iter().all(|c| c.identifier_normalized != address),
+            "{creds:?}"
+        );
+        assert!(token_mailed_to(&env.stub, &address).is_none());
+    }
 }
 
 /// The verification token in the mails sent to `address`, if one was.

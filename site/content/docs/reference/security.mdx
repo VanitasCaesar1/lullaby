@@ -64,6 +64,9 @@ An access token's `aud` names who it is for, and Lullaby's own routes accept onl
   client that calls the direct sign-in endpoints itself gets app tokens from its first refresh on.
 - A client's token is an own token while the client is first-party, and the check reads the client on every request:
   clearing `first_party` turns its existing tokens into app tokens at once.
+- Adding a sign-in method (`POST /credentials`) also needs proof of the current sign-in in the body: `password`, or
+  `request_id` and `otp` from a code sent to a method the account already has. A token alone, even an own token,
+  can't add an email or phone that would later sign the account in.
 
 ## Refresh Token Rotation
 
