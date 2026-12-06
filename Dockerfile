@@ -3,10 +3,12 @@
 #   docker build -t lullaby .
 #   docker build --build-arg CARGO_FEATURES=openfga -t lullaby .   # with the OpenFGA mirror
 #   docker build --build-arg RUN_CHECKS=0 -t lullaby .             # skip fmt/clippy/tests (local try-out)
+# Base images are pinned by the digest of their multi-arch index (the tag stays for reading); Dependabot's docker
+# ecosystem moves tag and digest together.
 # Example stack: deploy/docker-compose.yml. Configuration: site/content/docs/getting-started/configuration.mdx.
 
 # ── Stage 1: Build the web app (hosted sign-in, account pages, console) ─────
-FROM node:22-alpine AS web-builder
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web-builder
 
 WORKDIR /build
 COPY web/ ./web/
@@ -25,7 +27,7 @@ RUN if [ "$RUN_CHECKS" = "1" ]; then npm run typecheck && npm test && npm run ch
 RUN npm run build
 
 # ── Stage 2: Build Rust binary ──────────────────────────────────────────────
-FROM rust:1.95-bookworm AS rust-builder
+FROM rust:1.95-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1 AS rust-builder
 
 WORKDIR /app
 
@@ -90,7 +92,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp /app/target/release/lullaby /usr/local/bin/lullaby
 
 # ── Stage 3: Runtime ────────────────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 # OCI image labels (https://github.com/opencontainers/image-spec/blob/main/annotations.md). The
 # release workflow passes VERSION, REVISION and CREATED; a local build leaves them empty.
@@ -106,8 +108,10 @@ LABEL org.opencontainers.image.title="Lullaby" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${CREATED}"
 
-# libxmlsec1-openssl, libxml2 and libssl3 are the shared libraries the binary links for SAML.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# libxmlsec1-openssl, libxml2 and libssl3 are the shared libraries the binary links for SAML. The base image is
+# pinned by digest, so `apt-get upgrade` applies Debian's security updates released since then (CI's image scan
+# fails on a fixed CRITICAL or HIGH finding).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     ca-certificates \
     libxmlsec1-openssl \
     libxml2 \

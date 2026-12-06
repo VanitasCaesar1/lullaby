@@ -392,11 +392,32 @@ jobs:
       - run: npm run build
 
   # The container image builds (not pushed anywhere).
+  # Builds the image, then scans it for known vulnerabilities: the job fails on a fixed CRITICAL or HIGH finding
+  # and uploads the full result to code scanning. The release workflow pushes a multi-platform image straight to the
+  # registry, so it cannot scan before pushing; this scan of the same Dockerfile is the gate.
   docker:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t lullaby:ci .
+      - name: Scan the image (CRITICAL and HIGH with a fix fail the job)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: lullaby:ci
+          format: sarif
+          output: trivy-image.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Upload the scan to code scanning
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
 
   # No AI author or co-author in a pull request's commits (CONTRIBUTING.md, "Commits and AI tools").
   attribution:

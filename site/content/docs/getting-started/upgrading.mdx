@@ -175,6 +175,35 @@ For maintainers:
 3. Run the gates in `AGENTS.md` (the full database-backed suite, fmt, clippy, the web checks, `scripts/smoke.sh`).
 4. Commit, then tag and push the tag: `git tag -s v0.2.0 -m v0.2.0 && git push origin v0.2.0`.
    `.github/workflows/release.yml` checks the tag against the version and the changelog, builds the multi-arch image
-   (running the same checks inside the build) and pushes it with a provenance attestation.
+   (running the same checks inside the build), pushes it, signs the image digest with cosign (keyless, through GitHub's
+   OIDC identity), and attaches a build provenance attestation and an SPDX SBOM attestation.
 
 The image carries the licence label `org.opencontainers.image.licenses="Apache-2.0"`.
+
+### Verify an image
+
+Use the image digest (`docker buildx imagetools inspect ghcr.io/vanitascaesar1/lullaby:<version>` prints it).
+
+Check the signature. It passes only for an image signed by the release workflow on a version tag of this repository:
+
+```bash
+cosign verify ghcr.io/vanitascaesar1/lullaby@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/VanitasCaesar1/lullaby/\.github/workflows/release\.yml@refs/tags/v[0-9]' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Check the build provenance attestation:
+
+```bash
+gh attestation verify oci://ghcr.io/vanitascaesar1/lullaby:<version> -R VanitasCaesar1/lullaby
+```
+
+The SBOM is an SPDX JSON document attested to the same digest. Print it with:
+
+```bash
+gh attestation verify oci://ghcr.io/vanitascaesar1/lullaby:<version> -R VanitasCaesar1/lullaby \
+  --predicate-type https://spdx.dev/Document/v2.3 --format json \
+  --jq '.[].verificationResult.statement.predicate'
+```
+
+The release run also keeps the same file as a workflow artifact named `lullaby-<version>.spdx.json`.
