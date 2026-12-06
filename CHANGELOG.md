@@ -210,6 +210,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- LDAP sign-in refuses an empty password before it asks the directory. A name with an empty password is an
+  unauthenticated bind, which many directories answer with success, so anyone could sign in as any directory account.
 - More dependencies with security advisories are updated: `rand` 0.8.6 and 0.9.5 (GHSA-cq8v-f236-94qc, unsound with a
   custom logger) and `webauthn-rs` 0.5.5 (GHSA-22w3-693w-x895, origin validation when subdomains are allowed).
 - Dependencies with security advisories are updated: `openssl` 0.10.82 (RUSTSEC-2026-0463, -0473 to -0479),
