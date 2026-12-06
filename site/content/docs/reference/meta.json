@@ -6,6 +6,7 @@
     "responses",
     "flows",
     "security",
-    "database"
+    "database",
+    "asvs"
   ]
 }
