@@ -1,0 +1,219 @@
+---
+title: "Incident response"
+description: "A runbook for a suspected compromise: detect, contain, investigate, recover, notify and review, with the console pages and routes for each step."
+---
+
+Use this when you suspect that an account, a credential or the service itself has been taken over. It names the
+console page and the management route for each action. Read it before you need it, and try the steps once on a
+non-production deployment.
+
+Who can do what depends on the console role ([Admin console](./admin-console.mdx#team-roles)). Owner covers every
+step here, so name more than one Owner. Most destructive steps also ask for a step-up proof. A management key can reach
+only some of these routes ([Management API](./management-api.mdx)); the audit log, the signing keys, the incident
+register and the metrics need a console session.
+
+## Detect
+
+What tells you something is wrong:
+
+- **Alerts to the operator.** `PLATFORM_ALERT_EMAIL` is where Lullaby mails attack spikes and SMS-budget alerts. Set it
+  on every deployment. With it empty, nobody is mailed.
+- **Alerts to the person.** Lullaby mails the account holder security alerts about their own account. A person who
+  writes in to say "I did not do that" is your earliest signal. Treat each one as evidence.
+- **The console.** **Security** shows recent warnings. **Security events** lists failed sign-ins, lockouts, suspensions
+  and other account signals (`GET /admin/security/events`). **Audit logs** shows who did what. Abuse-protection trips
+  (captcha, throttles, stuffing signals) are written to the audit log ([Abuse protection](./protection.mdx)).
+- **Audit events worth an alert** if you can match on the key prefix: `SigningKey.` (any change), `Admin.Secrets.Rotated`,
+  `Admin.User.ConsoleRoleChanged`, `ManagementKey.Created` and `ManagementKey.Used`, `Session.Revoked`, and the
+  impersonation events.
+- **Log streams.** An Owner can forward the audit log to a log service or an HTTPS endpoint (**Log streams**,
+  `/admin/log-streams`). Alert in that system, and keep a copy where a person with database access cannot rewrite it.
+- **Metrics.** `GET /metrics` serves Prometheus gauges: `lullaby_up`, `lullaby_cache_available`,
+  `lullaby_sessions_active`, `lullaby_logins_success_24h`, `lullaby_logins_failed_24h`, and
+  `lullaby_auth_requests_total{route,outcome,client}` with an `outcome` per error code
+  ([Sign-in counters](./telemetry.mdx)). A jump in failed outcomes, or in one `route`, is the signal.
+  **Gap.** `/metrics` is behind the console session (Admin role) and a management key cannot reach it, so a plain
+  Prometheus job cannot scrape it without a session. Until Lullaby offers a scrape credential, scrape through a proxy
+  that you trust to hold a session, or alert from the audit log and the log stream instead.
+- **Health.** `GET /health` is liveness. `GET /health/detailed` reports `status` (`healthy`, or `degraded` when the
+  database is down), `components.database.status`, `components.cache.status` and the `version`. These are public, so a
+  plain uptime check can watch them.
+
+When you decide it is an incident, open a record at once (see [Notify](#notify)). The clock starts at detection.
+
+## Contain
+
+Stop the damage first and investigate after. Each action below is reversible except where it says otherwise. Write
+down the time of each one: you will need them for the register and the report.
+
+### One account is taken over
+
+| Action | Where | Route | Role |
+|---|---|---|---|
+| Suspend the account. This ends every session and stored token of the account | **Users**, the person, status | `PUT /admin/users/:id/status` with `{"status": "suspended", "reason": "..."}` | Admin, step-up proof |
+| Suspend several at once (1 to 100, a reason is required) | **Users** | `POST /admin/users/bulk-status` | Admin |
+| Sign the person out everywhere without suspending | the person's page | `POST /admin/users/:id/sessions/revoke` | Support, step-up proof |
+| End one session | **Global sessions** | `GET /admin/sessions`, `DELETE /admin/sessions/:id` | Support |
+| Remove a factor the attacker added | the person's page, factors | `DELETE /admin/users/:id/mfa/totp`, `DELETE /admin/users/:id/mfa/passkeys/:passkey_id` | Admin, step-up proof |
+| Send a password reset to the real owner | the person's page | `POST /admin/users/:id/password-reset` | Support, step-up proof |
+
+Suspend first, then clean up the factors and credentials, then reactivate (see [Recover](#recover)). A suspended
+account cannot get a new access token from the refresh grant.
+
+### A console account is taken over
+
+1. Suspend it and end its sessions as above.
+2. If it was an Owner or an Admin, change or remove its console role: `PUT /admin/users/:id/role` (Owner, step-up proof).
+   You cannot demote the last active Owner (`409 last_owner`).
+3. If every Owner is lost, recover on the server with `lullaby grant-owner <email>`
+   ([Admin console](./admin-console.mdx#the-first-owner)).
+4. Revoke every management key that account created: **Management keys**, or `DELETE /admin/management-keys/:id`.
+   A management key stops working when its creator is suspended, but revoke it anyway so it cannot work again after
+   a reactivation.
+5. End any impersonation it started: **Impersonation**, `GET /admin/impersonate/active`,
+   `POST /admin/impersonate/sessions/:session_id/revoke` (Owner). To switch impersonation off, set
+   `allow_admin_impersonation = false` in `[security]` and restart.
+
+### An application, service or script is compromised
+
+| Action | Route |
+|---|---|
+| Rotate an application's secret (old one stops at once) | `POST /admin/clients/:client_id/rotate-secret` |
+| Remove an application | `DELETE /clients/:client_id` (Admin, step-up proof). Lullaby has no "disable" switch for a client. **Gap.** Removing is permanent |
+| Revoke an organization API key | `DELETE /organizations/:org_id/api-keys/:key_id` |
+| Disable a machine app (revokes its credentials) | `PATCH /organizations/:org_id/machine-apps/:client_id` with `{"disabled": true}` |
+| Revoke one machine credential | `DELETE /organizations/:org_id/machine-apps/:client_id/credentials/:credential_id` |
+| Revoke a management key | `DELETE /admin/management-keys/:id` |
+| Revoke a SCIM token | `DELETE /organizations/:org_id/directory/tokens/:token_id` |
+| Rotate a webhook's signing secret | `POST /admin/webhooks/:id/rotate-secret` |
+
+A platform administrator can list, revoke and disable organization credentials but never create them. Tokens that a
+client already holds live until they expire, and no route revokes tokens by client (**Gap**). To cut a
+person's tokens, suspend or sign out that person.
+
+### Keys may be exposed
+
+Follow [Key rotation](./key-rotation.mdx#emergency-rotation-after-a-suspected-compromise): revoke the signing key
+with a replacement, rotate the master key and every secret that was in the same environment, and rotate provider and
+database credentials. Do this before you reactivate anyone.
+
+### Everyone may be affected
+
+**Gap.** Lullaby has no command that signs out every person at once. Choose from:
+
+- revoke the signing key with `replace`: every access token stops verifying, and people refresh and carry on. This does
+  not end refresh tokens;
+- suspend the affected accounts in batches of 100 (`POST /admin/users/bulk-status`);
+- with database access, end all sessions in SQL (`sessions` and `tokens`). Back up first. It bypasses the audit log and
+  signs every person out.
+
+### Turn off a way to sign in
+
+**Settings**, then **Sign-in methods**, **Social sign-in**, **Passkeys** or **Multi-factor authentication**
+(`GET` then `PUT /admin/sign-in-experience`; Admin role, step-up proof). Read the current settings, change them and
+send them back:
+
+- `sign_in`: one entry per identifier (`phone`, `email`, `username`), each with `verification_code`, `password`
+  and `magic_link` switches;
+- `social`: the list of social providers offered;
+- `passkey_sign_in`, `mfa`, and `captcha` for bot protection.
+
+A disabled method answers `403 method_disabled`. Each instance caches the settings for 30 seconds, so allow that long.
+Other switches are configuration and need a restart: `enterprise_sso_enabled` and `scim_enabled` in `[security]`,
+upstream OIDC providers under **Providers** (`/admin/upstream-providers*`), LDAP in `[ldap]`, and `[conditional_access]`
+(an IP allow-list and allowed countries) to narrow who can reach sign-in at all. To block an address, do it at your
+proxy: Lullaby has no deny list.
+
+## Investigate
+
+Keep the evidence before you change more. Retention deletes old audit rows on a schedule (a year at least,
+[Privacy and compliance](./privacy.mdx)).
+
+1. **Read the audit log.** **Audit logs** has filters for the event key prefix (`Interaction.SignIn`, `SigningKey.`),
+   actor id, target id, organization id and a time range. The API is `GET /admin/audit/events` (Support role) with
+   `key_prefix`, `actor_id`, `target_id`, `organization_id`, `since`, `until`, `cursor` and `limit` (up to 500).
+   Per person: the user's page and `GET /admin/users/:id/login-history`. Per organization:
+   `GET /organizations/:org_id/audit`. Impersonation: `GET /admin/impersonation-logs`.
+2. **Export it.** **Audit logs**, **Export CSV** or **Export JSON**, or `GET /admin/audit/export/v2?format=csv|json`
+   with the same filters (Admin role). A file holds up to 10,000 events, newest first. When more match, the answer
+   carries `next_cursor` (and an `X-Next-Cursor` header): pass it as `cursor` to fetch the next file. Store the files
+   where the person who is under investigation cannot reach them. Events carry addresses and user agents, so they are
+   personal data.
+3. **Verify the chain.** Every event is chained by hash. **Audit logs**, **Verify chain**, or
+   `GET /admin/audit/verify?from=...&to=...` (RFC 3339 times; any console role). Read the answer:
+   - `ok: true`: every chained row in the window hashed correctly and linked to the one before it. `checked` is how
+     many.
+   - `first_break`: the first bad row, with its `id`, `timestamp` and a `reason`: `hash_mismatch` (a row's content
+     changed), `chain_broken` (a row's link to the one before it is wrong, so a row was removed or inserted) or
+     `head_mismatch` (the newest chained row is not the recorded head, so the tail was removed).
+   - `head_matches`: set when the window reached the newest row, so the check compared it with the head.
+   - `unchained`: old rows from before the chain existed. They are not verified.
+   - `truncated`: the window is over 2,000,000 chained rows; narrow it and run again.
+   - `first_hash` and `last_hash`: write them down.
+
+   The chain is a plain SHA-256 chain in the database, with no secret key. It shows accidental damage and edits by
+   someone who does not recompute the whole tail. A person with write access to the database could rewrite rows and
+   recompute every hash. For evidence that holds against that, save `last_hash` somewhere outside the database from time
+   to time and stream the audit log out (**Log streams**), then compare. A break the chain reports is a lead, not proof
+   of who did it.
+4. **Find what the attacker did with access.** Search by actor id for the account you suspect, and by target id for what
+   was touched. Look for `ManagementKey.*`, `SigningKey.*`, `Admin.Secrets.Rotated`, role changes, `Application.*`,
+   `Messaging.Provider.*` (a changed provider sends every sign-in code), `LogStream.*` and webhook changes.
+5. **Find who was affected.** Sessions from the attacker's addresses (**Global sessions**), accounts with changed factors,
+   and accounts that the attacker's credentials touched. Count them for the register.
+
+## Recover
+
+1. **Remove the cause.** Rotate what was exposed, fix the hole, and close the sign-in method or integration if you
+   cannot yet.
+2. **Reactivate accounts one at a time.** `PUT /admin/users/:id/status` with `{"status": "active"}` (no step-up proof
+   needed). Before you do, check the person's factors and recovery contacts, remove any the attacker added, and send a
+   password reset (`POST /admin/users/:id/password-reset`). Clear an account lockout with
+   `POST /admin/users/:id/unlock`.
+3. **Re-enable what you turned off**, in the reverse order, one change at a time, watching the failure counts.
+4. **Reissue credentials** to the services that lost theirs, through your secret manager, and revoke the old ones.
+5. **Restore data only if the data was damaged.** A restore undoes every security action since the backup, including
+   revokes and suspensions. Read [Backup and restore](./backup-and-restore.mdx#restoring-production) first.
+6. **Confirm.** Run the audit-chain check again over the incident window, confirm `GET /health/detailed` is healthy,
+   confirm the signing keys with `GET /admin/signing-keys`, and watch `lullaby_auth_requests_total` for a return to the
+   normal pattern.
+
+## Notify
+
+**Record the incident.** The incident register keeps the severity, a summary, the affected count and the clocks that
+decide your reporting deadlines ([Privacy and compliance](./privacy.mdx#incident-register)). It is the API only, no
+console page yet. All routes need a console session:
+
+- `POST /admin/incidents` with `{severity, title, summary?, detected_at?, affected_user_count?}` (Admin role).
+  `severity` is `low`, `medium`, `high` or `critical`. Send the real time in `detected_at` if you write the record up
+  later, because both reporting clocks run from it. Keep personal data out of the title and the summary.
+- `PUT /admin/incidents/:id` sets `contained_at`, `resolved_at`, `reported_authority_at`, `reported_regulator_at`,
+  `users_notified_at`, `affected_user_count` and the other fields. Only the fields you send change, and none can be
+  cleared. Set each clock when the thing happens, with the real time.
+- `GET /admin/incidents?open=true` lists open incidents (Support role). Each carries `authority_deadline` and
+  `regulator_deadline` with an `overdue` flag. They are counted from detection, by the hours in `[incidents]`
+  (`authority_report_hours`, default 24; `regulator_report_hours`, default 72).
+
+**Reporting is your duty, not Lullaby's.** The register does not decide whether an incident must be reported, to whom or
+by when. Legal reporting timelines depend on the jurisdiction you operate in and on what was affected, so set the
+two clock values in `config.toml` to the ones that apply to you, and decide with whoever is responsible for legal and
+data-protection matters.
+
+**Tell the people affected through your own channels.** Lullaby has no bulk notice to users. **Gap.** What it
+does send is the per-person security mail (a new sign-in, a role change). Record the time you told people in
+`users_notified_at`.
+
+## Post-incident
+
+1. **Finish the record.** Set `resolved_at`, the final `affected_user_count` and, in the summary, what happened and what
+   changed. `evidence_audit_export_id` can hold a UUID that points to your own copy of the evidence. Lullaby does not
+   issue export ids.
+2. **Keep the evidence** (exports, `last_hash` values, the log stream's copy) for as long as your retention policy and
+   the law require, longer than the audit log's own retention if needed.
+3. **Review within a week.** What detected it, how long it took to contain, which step was slow or missing. Turn each gap
+   into a task: an alert you lacked, a rotation you had never practised, a role you gave too widely.
+4. **Fix what the incident showed.** For example add a second Owner, decide ahead of time who may set `SIGNING_KEY_REVOKE_ENABLED`, move a long-lived key to a short expiry, or send audit events to a log stream.
+5. **Practise.** Run the [restore drill](./backup-and-restore.mdx#restore-drill) and a scheduled signing-key rotation
+   so the next emergency is a repeat.
+6. **Update this page** for your deployment: who holds each role, where the master key is kept, and who makes the call to
+   report.

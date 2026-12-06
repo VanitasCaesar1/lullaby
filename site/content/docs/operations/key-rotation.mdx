@@ -1,0 +1,313 @@
+---
+title: "Key rotation"
+description: "Runbooks for rotating signing keys, the master key, client secrets, API keys, message provider credentials and the database password."
+---
+
+One runbook per credential. Each gives the steps, how to check the result and how to go back. They describe only what
+the code does. Where Lullaby has no mechanism, the runbook says so and marks it **Gap**, with what you can do instead.
+
+Rotate on a schedule so that rotating in an emergency is a routine you have already done. Choose the interval
+yourself; the signing-keys page warns when the active key is older than 180 days.
+
+| Credential | Console page | Lullaby overlaps old and new? |
+|---|---|---|
+| [Signing keys](#signing-keys) | Signing keys | Yes: the old key keeps verifying |
+| [Master key](#master-key) | Secrets | Yes: every listed key decrypts |
+| [OAuth client secrets](#client-secrets) | Applications | No for an app. Yes for an organization machine app (two credentials) |
+| [API keys](#api-keys) | Management keys; an organization's credentials | Yes: you create the new one, then revoke the old |
+| [Email and SMS provider credentials](#provider-credentials) | Email and SMS | No: the saved value is replaced |
+| [Database password](#database-password) | none | No |
+
+## Signing keys
+
+Lullaby signs access tokens and ID tokens with an RS256 key. With `SECRETS_MASTER_KEYS` set, keys live in the
+`signing_keys` table, sealed with the master key (AES-256-GCM, bound to the key's `kid`). Each key is `pending`,
+`active`, `retired`, `expired` or `revoked`. Only one is active. Pending and retired keys are published in
+`/.well-known/jwks.json` (the endpoint answers `Cache-Control: public, max-age=60`), so verifiers can check tokens
+signed by either. Code: `crates/api/src/handlers/signing_keys.rs`, `crates/auth/src/key_lifecycle.rs`,
+`crates/storage/src/signing_keys.rs`, `crates/auth/src/key_ring.rs`.
+
+Both writes need the Owner console role and a step-up proof, and both need `SECRETS_MASTER_KEYS` (without it they
+answer `409 secrets_master_key_required`).
+
+### Scheduled rotation
+
+1. Open **Signing keys** and choose **Rotate**, or call `POST /admin/signing-keys/rotate`. Lullaby generates a key,
+   seals it and publishes it as `pending`. Generation takes a few seconds.
+2. Wait. The new key signs nothing for 30 minutes (`PENDING_DELAY`), so every verifier that caches the JWKS has time to
+   fetch it. A task that runs every minute then makes it `active` and marks the old key `retired`. There is no
+   "activate now": that would sign tokens that some verifiers cannot check. While a key is pending, a second rotation
+   answers `409 rotation_in_progress`.
+3. The retired key keeps verifying until `verify_until`: the longest access-token life (`access_token_ttl_secs` or
+   `impersonation_ttl_secs`) plus 15 minutes. With the defaults, that is 30 minutes. A token signed just before the
+   switch verifies until its own expiry. Then the key is `expired` and its private half is wiped.
+
+Tokens already issued stay valid until they expire. Nobody is signed out. Refresh tokens are opaque values kept in the
+database, not signed with this key, and are not affected.
+
+**Verify.**
+
+- **Signing keys** (or `GET /admin/signing-keys`) shows the new `kid` as `pending`, then `active` about 30 minutes later,
+  and the old one as `retired`, then `expired`.
+- `curl -s https://id.example.com/.well-known/jwks.json` lists the new `kid` straight away and drops the old one only
+  after its window.
+- Sign in and decode the access token's header: its `kid` is the new one once the key is active.
+- The audit log has `SigningKey.Created`, `SigningKey.Activated` and `SigningKey.Retired`.
+- Check that your own services refetch the JWKS when they meet an unknown `kid`. A service that pins the old key breaks
+  at the switch.
+
+**Roll back.** A rotation cannot be undone: a retired key never signs again, and Lullaby has no "reactivate". If the
+new key is the problem, rotate again. The old key keeps verifying until its window ends, so nothing breaks in the
+meantime.
+
+### Emergency rotation after a suspected compromise
+
+Use this when a private signing key, the master key or a database copy may have leaked. A rotation is too slow: the
+old key stays trusted for its whole window. A **revoke** wipes the key now.
+
+1. **Allow revocation on production.** Revoking is off on a production deployment until you set
+   `SIGNING_KEY_REVOKE_ENABLED=1` in the environment and restart the server (it is read at startup). Until then the
+   route answers `409 revocation_not_enabled`. Do this before you need it, and leave it off otherwise. The
+   **Signing keys** page says when revoking is off.
+2. **Revoke the active key with a replacement.** Choose **Revoke** on the key and give a reason of 1 to 500 characters,
+   or call:
+
+   ```bash
+   POST /admin/signing-keys/<kid>/revoke
+   {"reason": "private key exposed in ticket 4521", "replace": true}
+   ```
+
+   With `replace` and a key already pending, that key becomes active at once. With none pending, Lullaby generates a new
+   key and activates it at once. Without `replace`, revoking the active key answers `409 no_signing_key_left`. The
+   revoked key's private half is wiped and it leaves the JWKS.
+3. **Revoke any other key you suspect** (a pending or retired one) the same way.
+4. **If the master key may be exposed**, also rotate it ([below](#master-key)), and delete any `RSA_PRIVATE_KEY`
+   variable and `rsa_private.pem` file in the keys directory that hold the exposed key. Once the table has rows the
+   server ignores them, but a copy that exists is a copy that can leak.
+
+**What happens to tokens already issued.**
+
+- **Access tokens signed by the revoked key stop verifying.** Lullaby refuses them as soon as its key ring reloads,
+  which the instance that handled the revoke does before it answers and the others do within about ten seconds.
+  Your services stop accepting them once they drop the key from their cached JWKS, which can take as long as their
+  cache lasts. A service that fetched the JWKS in the last 30 seconds may also refuse tokens from the replacement until
+  its cache refreshes. Plan for a burst of `401`s.
+- **Refresh tokens are not revoked.** They are not signed by this key. Clients that refresh get a new access token
+  signed by the new key, so people stay signed in. A thief who holds a refresh token keeps it.
+- **No emergency "revoke all sessions" command exists.** **Gap.** What you can do instead:
+  - suspend the affected accounts, which ends every session and stored token of each one
+    (`PUT /admin/users/:id/status`; `POST /admin/users/bulk-status` takes up to 100 at a time);
+  - sign people out one at a time with `POST /admin/users/:id/sessions/revoke`;
+  - for everyone, an operator with database access can end all sessions with SQL against `sessions` and `tokens`
+    (`DELETE FROM sessions`, `UPDATE tokens SET revoked = TRUE`). This is not a Lullaby feature, it bypasses the audit
+    log, and it signs every person out. Take a backup first.
+
+**Verify.**
+
+- `GET /admin/signing-keys` shows the old key as `revoked` with your reason, and a different `active` key.
+- The JWKS no longer lists the old `kid`.
+- A token you saved from before the revoke answers `401` at `GET /userinfo`.
+- The audit log has `SigningKey.Revoked`, plus `SigningKey.Created` and `SigningKey.Activated` for a generated
+  replacement.
+
+**Roll back.** A revoked key is wiped. It cannot come back. If the revoke was a mistake, the replacement is already
+signing: tell the teams that cache the JWKS to refetch it.
+
+## Master key
+
+`SECRETS_MASTER_KEYS` is a comma-separated list of `kid:base64(32 bytes)`. The first entry is active: every new value
+is sealed with it (AES-256-GCM, a random nonce per value, bound to its row). Every listed key can open values.
+Rotation is: add a new key first, keep the old one listed, re-seal every row, then remove the old key. A `kid` is 1 to
+32 characters of `A-Za-z0-9_-`. Code: `crates/common/src/crypto.rs`, `crates/storage/src/secrets.rs`,
+`crates/api/src/handlers/secrets_admin.rs`.
+
+The sealed columns are `users.totp_secret`, `users.backup_codes`, `webhooks.secret`, `organizations.sso_config`,
+`sso_config_drafts.config`, `signing_keys.private_sealed`, `saml_sp_keys.private_sealed`, `log_streams.secret` and
+`messaging_providers.secrets`.
+
+1. Make a key and add it **in front** of the old one:
+
+   ```bash
+   openssl rand -base64 32
+   # SECRETS_MASTER_KEYS=k2:<new key>,k1:<old key>
+   ```
+
+2. Put the new list in your secret store and restart **every** instance. Do not run the next step while an instance
+   still has only `k1`: it cannot open rows sealed with `k2`.
+3. Open **Secrets** and read the counts, or call `GET /admin/secrets/status`. Rows under `k1` show as `other_kid`.
+4. Choose **Rotate secrets** (Admin role, step-up proof) or call `POST /admin/secrets/rotate`. It re-seals every row
+   under `k2`, 500 at a time, and is safe to repeat. The answer lists, per column, `rotated`, `failed` and `skipped`.
+   `failed` rows could not be opened by any listed key and stay as they were.
+5. Run it again until `stragglers` is `0` and `safe_to_drop_old_keys` is `true`. A `skipped` row changed while the run
+   worked on it; the next pass takes it. `untrusted` rows (a signing-key value that is not a sealed blob) keep
+   `safe_to_drop_old_keys` false: look at them, do not delete them blindly.
+6. Remove `k1` from the list, update the secret store and restart every instance.
+7. Keep the old key somewhere safe until your oldest backup that needs it has expired. A backup taken before step 4 is
+   sealed under `k1`; it cannot be restored without it.
+
+**Verify.**
+
+- `GET /admin/secrets/status` after step 6: `active_kid` is `k2`, `kids` is `["k2"]`, `stragglers` is `0`.
+- The audit log has `Admin.Secrets.Rotated` with the counts (never values).
+- A user with an authenticator app signs in, an SSO organization signs in, and **Email and SMS** shows the saved
+  provider as in use. A saved provider whose secrets no longer open falls back to the environment and the page says
+  why.
+- **Signing keys** still lists the active key, and `/health/detailed` is `healthy`.
+
+**Roll back.** Until step 6, rollback is safe: put `k1` first again (`k1:<old>,k2:<new>`), restart every instance and
+run **Rotate secrets** to re-seal under `k1`. After step 6, restore the old list from the secret store. Do not
+remove a key early: rows sealed with it cannot be opened, TOTP secrets and webhook secrets are lost, and a signing
+key that cannot be opened stops the server from starting on a public bind.
+
+**Gap.** Rotating the master key re-wraps values. It does not change the values. If an attacker held both the old
+master key and a copy of the database, they hold the TOTP secrets, webhook secrets and SSO secrets in the clear, and
+rotating the master key does not help. There is no bulk command that re-issues TOTP secrets. People re-enrol their
+authenticators (an Admin can remove one with `DELETE /admin/users/:id/mfa/totp`), and you rotate each webhook secret
+(`POST /admin/webhooks/:id/rotate-secret`) and each SSO client secret at its identity provider. Rotate the signing key
+too ([emergency rotation](#emergency-rotation-after-a-suspected-compromise)).
+
+## Client secrets
+
+A confidential OAuth client holds one secret. Lullaby stores only its hash, and shows the secret once.
+
+### An application (console or `[[clients]]`)
+
+1. For a client made in the console, open **Applications**, choose the client and rotate its secret, or call
+   `POST /admin/clients/:client_id/rotate-secret`. It needs the Admin role and a step-up proof (a management key with
+   `admin:clients` may call it). The answer carries the new `client_secret` once.
+2. For a client declared in `config.toml`, put a new value in the environment variable that its `secret_env` key
+   names (32 bytes or more) and restart. The next boot applies it, and records `Application.Updated`. Manage each
+   client one way: the declared fields come back at every boot.
+3. Deploy the new secret to the service that uses it.
+
+**Gap.** The old secret stops working the moment the new one is made. There is no overlap, so a service that has not
+yet received the new secret fails with `invalid_client` for the time between the two steps. To avoid downtime, make a
+second client with a new `client_id`, move the service to it, then delete the first (`DELETE /clients/:client_id`). That
+changes the `client_id` your service sends.
+
+**Verify.** Request a token with the new secret. A client-credentials client:
+
+```bash
+curl -s -X POST https://id.example.com/token \
+  -d grant_type=client_credentials -d client_id=billing-service \
+  -d client_secret="$NEW_SECRET"
+```
+
+It answers `200` with a token. The same request with the old secret answers `401 invalid_client`. The audit log has
+`Application.Secret.Rotated` (console) or `Application.Updated` (config).
+
+**Roll back.** Rotate again to get a different secret. You cannot restore an old one: it is stored only as a hash. For a
+`[[clients]]` client, put the old environment value back and restart.
+
+**Gap.** Rotating a client secret does not revoke tokens that the client already holds. Access tokens live until they
+expire, and no route revokes tokens by client.
+
+### An organization's machine app
+
+A machine app (`m2m_...`) can hold two live credentials (`lsm_<live|dev>_<id>.<secret>`) at once, so rotation has no
+gap. The person doing it needs a seat with `org:credentials:write` in the organization and a step-up proof
+(`org_credential_create`).
+
+1. Add a second credential: `POST /organizations/:org_id/machine-apps/:client_id/credentials`
+   with `{"expires_in_days": 365}` (1 to 730 days, default 365). The answer carries the `secret` once. A third
+   credential is refused until you revoke one.
+2. Deploy the new secret to the service.
+3. Check it works, then revoke the old credential:
+   `DELETE /organizations/:org_id/machine-apps/:client_id/credentials/:credential_id`.
+
+**Verify.** `GET /organizations/:org_id/machine-apps` lists the credentials as hints only (never the secret). Request a
+token at `POST /token` with the new credential; the revoked one is refused. **Roll back:** before step 3, delete the new
+credential. After it, add another one. Disabling the app (`PATCH` with `disabled: true`) or deleting it revokes every
+credential at once.
+
+## API keys
+
+Lullaby has several credentials that scripts and services hold. None is rotated in place: you create a new one,
+move your service to it, then revoke the old one. Each is shown once and stored as a hash, so a lost one is replaced,
+not recovered.
+
+| Credential | Prefix | Create | Revoke | Needs |
+|---|---|---|---|---|
+| Organization API key | `lsk_<live\|dev>_` | `POST /organizations/:org_id/api-keys` | `DELETE /organizations/:org_id/api-keys/:key_id` | a seat with `org:credentials:write`; step-up `org_credential_create` to create |
+| Management key | `lsa_<live\|dev>_` | **Management keys** page, or `POST /admin/management-keys` | `DELETE /admin/management-keys/:id` | Owner; a step-up proof to create |
+| SCIM token | `lscim_` | `POST /organizations/:org_id/directory/tokens` | `DELETE /organizations/:org_id/directory/tokens/:token_id` | an organization owner; step-up `scim_manage` |
+| Setup link token | `lsl_` | issued from an organization | `DELETE /organizations/:org_id/setup-link` | an organization owner |
+
+A `live` credential works only on a production deployment and a `dev` one only elsewhere, so a key from one
+deployment never opens another.
+
+### Steps
+
+1. **Create the new credential** with the same scopes. An organization API key has an expiry of 1 to 365 days (default
+   90) and an organization may hold up to 25 live keys. A management key expires in 1 to 365 days (default 90), and a
+   deployment may hold up to 50 live ones. Every key expires, so rotation is also what you do before the expiry.
+2. **Deploy it** to the service that uses it, through your secret manager.
+3. **Check it works.** For an organization API key, a service holding the `api_keys:verify` scope asks
+   `POST /internal/api-keys/verify` ([Machine clients](../clients/machine-clients.mdx)). For a management key, call
+   any route its scopes allow (`GET /clients` with `admin:clients`). For a SCIM token, check the identity provider's
+   next sync succeeds.
+4. **Revoke the old credential** with the route above. It stops working at once.
+
+**Verify.** The old one answers `401` (`invalid_management_key` for a management key). The lists show it as `revoked`:
+`GET /organizations/:org_id/api-keys`, `GET /admin/management-keys`. Every use of a management key is audited as
+`ManagementKey.Used`; check that its uses move to the new one. Creating and revoking record `ManagementKey.Created` and
+`ManagementKey.Revoked`.
+
+**Roll back.** Before step 4, point the service back at the old credential. After it, create another. A management key
+stops working if the Owner who created it is suspended, erased or loses the console role, so create keys from an
+account meant to last, and rotate them when that person leaves.
+
+## Provider credentials
+
+The email and SMS providers get their secrets from one of two places. The console value wins over the environment.
+
+- **Saved in the console.** **Email and SMS** (`PUT /admin/messaging/:channel`, `:channel` is `email` or `sms`). Needs
+  the Admin role and a step-up proof (`console_messaging_change`). Secrets are sealed with the master key and never
+  shown again.
+- **From the environment.** `SMTP_PASSWORD`, `RESEND_API_KEY`, `TWILIO_AUTH_TOKEN`, `MESSAGE_CENTRAL_PASSWORD`,
+  `EMAIL_WEBHOOK_SECRET`, `SMS_WEBHOOK_SECRET`. Read at startup.
+
+Rotate in this order so sending never stops:
+
+1. At the provider, make the new credential. Keep the old one valid.
+2. Console: open **Email and SMS**, retype the new secret for the channel and save. Typing a new value replaces the
+   saved one. Leaving a secret empty keeps the old one, and only while the provider and its destination
+   (SMTP host, port and user; the webhook URL; the SMS account id) stay the same.
+   Environment: change the variable and restart.
+3. Choose **Send test** on the channel (`POST /admin/messaging/:channel/test`, five an hour per administrator), sending
+   to an address or number you control. The page also shows the time of the last good delivery and the last failure with
+   its class (`SMTP send failed (550)`, `timed out`).
+4. Sign in with an email code on a test account and read the delivery state again.
+5. Only now revoke the old credential at the provider.
+
+**Verify.** The test answers `ok`. **Email and SMS** shows a recent successful delivery. The audit log has
+`Messaging.Provider.Saved` listing the names of the secrets changed, never values.
+
+**Roll back.** Before step 5, save the old secret again, or restore the old environment value and restart. After it,
+make another credential at the provider.
+
+## Database password
+
+Lullaby reads `DATABASE_URL` at startup and keeps a connection pool. It has no way to hold two passwords or to reload
+the URL without a restart. **Gap.** Expect a short window in which instances that still hold the old password fail to
+open connections, so plan a maintenance window or restart the instances one after another immediately after the
+change.
+
+1. Make a new password. Keep it in your secret store.
+2. Change it in PostgreSQL:
+
+   ```sql
+   ALTER ROLE lullaby PASSWORD 'the-new-password';
+   ```
+
+   In the example stack, `POSTGRES_PASSWORD` only sets the password when the data volume is first created. Changing
+   it in `.env` later does not change the role. Run `ALTER ROLE`, then update `.env`.
+3. Update `DATABASE_URL` in the environment (the example stack builds it from `POSTGRES_PASSWORD`) and restart every
+   instance.
+4. Rotate the cache password the same way if it has one (`REDIS_URL`). The cache holds nothing you cannot lose.
+
+**Verify.** `curl -s https://id.example.com/health/detailed` reports `components.database.status` `up`. Sign in. The
+server log shows no database connection errors. Check that backup jobs and anything else that used the old password
+were updated.
+
+**Roll back.** `ALTER ROLE lullaby PASSWORD '<old>'`, put the old `DATABASE_URL` back and restart.
