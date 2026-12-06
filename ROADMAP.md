@@ -65,11 +65,11 @@ Done for 1.0 (27 Nov 2026):
 
 ### Release and distribution
 
-- **Releases.** Versioning is in place: one version (workspace `Cargo.toml`, `web/package.json`, `GET /version`),
+- **Releases.** Versioning is in place: one server version (workspace `Cargo.toml`, `web/package.json`, `GET /version`),
   `CHANGELOG.md` from 0.1.0, OCI labels, and `.github/workflows/release.yml`, which builds a multi-arch image and pushes
-  it to `ghcr.io/vanitascaesar1/lullaby` on a `v*` tag (`site/content/docs/getting-started/upgrading.mdx`). Left: the workflow
-  has never run (GitHub Actions is unavailable on the account while its billing fails), no tag exists yet, and
-  `@lullaby/auth-client` is not published.
+  it to `ghcr.io/vanitascaesar1/lullaby` on a `v*` tag (`site/content/docs/getting-started/upgrading.mdx`). CI runs on every push
+  and pull request. Left: no tag exists yet, so the release workflow has never run, and `@lullaby/auth-client` is
+  not published.
 - **Upgrades.** Lullaby has one baseline migration and no deployment that applied it. From the first release on,
   migrations are append-only; add an upgrade test that applies release N's schema and data, then N+1's migrations.
 
