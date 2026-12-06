@@ -9,8 +9,12 @@ contract.
 
 ## Versions
 
-Lullaby follows [Semantic Versioning](https://semver.org/). One version covers the server, the hosted pages and
-`@lullaby/auth-client`; it is in `GET /version`, and `CHANGELOG.md` in the repository lists what each release changed.
+Lullaby follows [Semantic Versioning](https://semver.org/). One version covers the server and the hosted pages; it is
+in `GET /version`, and `CHANGELOG.md` in the repository lists what each release changed.
+
+`@lullaby/auth-client` has its own version and changelog (`packages/auth-client/CHANGELOG.md`). It is generated from
+the server's OpenAPI document, so an operation a server release adds reaches the client in the client's next release.
+When a client release needs a newer server, its changelog says so.
 
 The table below applies from **1.0**. [Before 1.0](#before-10) lists what differs until then.
 
