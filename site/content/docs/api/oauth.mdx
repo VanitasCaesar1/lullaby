@@ -33,7 +33,7 @@ like a direct one.
 |---|---|---|
 | `login_hint` | supported | Up to 320 characters (longer is ignored). Pre-fills the identify step. The hosted page removes it from its URL on load and from the copies of the request it keeps in browser storage, and `/universal-login` and `/magic/*` send `Referrer-Policy: no-referrer`. It is still an email address or phone number in the query string, so redact it from your proxy and access logs. |
 | `screen_hint` | supported | `sign-up` or `sign-in`. `sign-up` on a client with sign-up off shows sign-in. Any other value is ignored. |
-| `prompt=login`, `prompt=consent` | supported | Force a fresh sign-in or the consent screen. |
+| `prompt=login`, `prompt=consent` | supported | Force a fresh sign-in or the consent screen. `consent` asks every time, for a scope the person granted before too, and it holds after the hosted sign-in: the page passes it on to `POST /authorize`, which answers `consent_required` until the person decides. A first-party app has no consent screen, so `consent` asks nothing there. |
 | `prompt=none` | refused | Redirects with `error=interaction_required`: Lullaby does not sign people in silently (OpenID Connect Core 3.1.2.6 permits this). |
 | `prompt=select_account` | refused | Redirects with `error=account_selection_required`: there is no account chooser. |
 | `organization`, `ui_locales` | supported | Open the organization's sign-in; choose the language. |

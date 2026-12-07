@@ -132,7 +132,12 @@ impl Env {
 
     /// `POST /authorize` as the hosted page sends it, with the person's access token.
     async fn post(&self, token: &str, scope: &str) -> TestResponse {
-        let body = [
+        self.post_prompt(token, scope, None).await
+    }
+
+    /// `post` with the app's `prompt`, as the hosted page forwards it.
+    async fn post_prompt(&self, token: &str, scope: &str, prompt: Option<&str>) -> TestResponse {
+        let mut pairs = vec![
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", REDIRECT),
             ("scope", scope),
@@ -140,11 +145,15 @@ impl Env {
             ("state", STATE),
             ("code_challenge", CHALLENGE),
             ("code_challenge_method", "S256"),
-        ]
-        .iter()
-        .map(|(k, v)| format!("{k}={}", urlencoding::encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
+        ];
+        if let Some(p) = prompt {
+            pairs.push(("prompt", p));
+        }
+        let body = pairs
+            .iter()
+            .map(|(k, v)| format!("{k}={}", urlencoding::encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
         let req = Request::builder()
             .method(Method::POST)
             .uri("/authorize")
@@ -335,6 +344,16 @@ async fn check_param(env: &Env, name: &str) {
             // when consent was already given; `none` and `select_account` are refused.
             let loc = location(&env.get(&[("prompt", "login")]).await);
             assert_eq!(param(&loc, "prompt").as_deref(), Some("login"), "{loc}");
+            // `consent` is carried through the hosted sign-in too, alone or with `login`.
+            let loc = location(&env.get(&[("prompt", "consent")]).await);
+            assert!(loc.starts_with("/universal-login?"), "{loc}");
+            assert_eq!(param(&loc, "prompt").as_deref(), Some("consent"), "{loc}");
+            let loc = location(&env.get(&[("prompt", "consent login")]).await);
+            assert_eq!(
+                param(&loc, "prompt").as_deref(),
+                Some("login consent"),
+                "{loc}"
+            );
             let (user, _) = env.user().await;
             env.grant_consent(&user).await;
             let loc = env.get_signed_in(&user, |_| {}).await;
@@ -967,4 +986,61 @@ fn the_scan_notices_a_function_that_skips_the_check() {
     let (_, body) = enclosing_fn(&lines, 1);
     assert_eq!(body.matches("AuthorizationCode {").count(), 1);
     assert_eq!(body.matches("require_terms_accepted(").count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_authorize_with_prompt_consent_asks_again_after_consent_was_granted() {
+    for first_party in [false, true] {
+        let Some(env) = env(first_party).await else {
+            return;
+        };
+        let (user, token) = env.user().await;
+        env.grant_consent(&user).await;
+
+        // Without the prompt a person who consented before gets the code straight away.
+        let res = env.post(&token, "openid").await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+        assert!(res.json()["redirect_uri"]
+            .as_str()
+            .unwrap()
+            .contains("code="));
+
+        // `prompt=consent` asks a third-party app's consent again. A first-party app has no
+        // consent screen (`POST /authorize/consent` refuses it), so it gets the code.
+        // `login` alone (met by the sign-in) never asks.
+        for prompt in ["consent", "login consent"] {
+            let res = env.post_prompt(&token, "openid", Some(prompt)).await;
+            if first_party {
+                assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+                assert!(res.json()["redirect_uri"]
+                    .as_str()
+                    .unwrap()
+                    .contains("code="));
+            } else {
+                assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text());
+                assert_eq!(res.json()["error"], "consent_required", "{}", res.text());
+                assert!(!res.text().contains("code="), "{}", res.text());
+            }
+        }
+        let res = env.post_prompt(&token, "openid", Some("login")).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+
+        env.cleanup(&[&user]).await;
+    }
+}
+
+/// A first-party app has no consent screen (`POST /authorize/consent` refuses it), so
+/// `prompt=consent` from a signed-in browser must not send the person there: it would be a dead
+/// end. The code is issued as without the prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_party_app_with_prompt_consent_is_not_sent_to_the_consent_page() {
+    let Some(env) = env(true).await else {
+        return;
+    };
+    let (user, _) = env.user().await;
+    let loc = env
+        .get_signed_in(&user, |p| p.prompt = Some("consent".to_string()))
+        .await;
+    assert!(loc.starts_with(&format!("{REDIRECT}?code=")), "{loc}");
+    env.cleanup(&[&user]).await;
 }

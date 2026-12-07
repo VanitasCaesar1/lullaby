@@ -209,8 +209,19 @@ pub(crate) fn hosted_page_url(path: &str, params: &AuthorizeRequest, force_login
     if let Some(ref nonce) = params.nonce {
         login_url.push_str(&format!("&nonce={}", urlencoding::encode(nonce)));
     }
+    // `prompt` carries on as the values the hosted page still has to act on: `login` only when this
+    // request makes the person sign in again (the page's fresh sign-in satisfies it), and `consent`
+    // always, so `POST /authorize` asks for consent even if it was granted before. `none` and
+    // `select_account` are refused before this point.
+    let mut prompt = Vec::new();
     if force_login {
-        login_url.push_str("&prompt=login");
+        prompt.push("login");
+    }
+    if wants_consent(params.prompt.as_deref()) {
+        prompt.push("consent");
+    }
+    if !prompt.is_empty() {
+        login_url.push_str(&format!("&prompt={}", prompt.join("%20")));
     }
     if let Some(org) = params
         .organization
@@ -235,6 +246,12 @@ pub(crate) fn hosted_page_url(path: &str, params: &AuthorizeRequest, force_login
         login_url.push_str(&format!("&screen_hint={}", urlencoding::encode(hint)));
     }
     login_url
+}
+
+/// Whether the space-separated `prompt` list has `consent`: the person must be asked again, even
+/// for a scope they granted before (OIDC Core 3.1.2.1).
+pub(crate) fn wants_consent(prompt: Option<&str>) -> bool {
+    prompt.is_some_and(|p| p.split_whitespace().any(|v| v == "consent"))
 }
 
 /// OIDC `prompt` is a space-separated list. `login` means the person must sign in again, even
@@ -288,9 +305,9 @@ pub(crate) fn request_refusal(
 }
 
 /// Whether a signed-in person has already answered the consent question for `scopes`: a
-/// first-party client never asks, a third-party client asks until every scope was granted once,
-/// and `prompt=consent` (`force_consent`) asks again. `false` sends the person to the consent
-/// screen.
+/// first-party client never asks (it has no consent screen, so `prompt=consent` has nothing to
+/// ask either), a third-party client asks until every scope was granted once, and
+/// `prompt=consent` (`force_consent`) asks again. `false` sends the person to the consent screen.
 pub(crate) async fn consent_satisfied(
     state: &AppState,
     user_id: Uuid,
@@ -298,12 +315,13 @@ pub(crate) async fn consent_satisfied(
     scopes: &[String],
     force_consent: bool,
 ) -> bool {
-    if force_consent {
-        return false;
-    }
-    // First-party apps skip consent
+    // First-party apps skip consent. Checked before `force_consent`: `POST /authorize/consent`
+    // refuses a first-party client, so sending one to the consent screen is a dead end.
     if client.first_party {
         return true;
+    }
+    if force_consent {
+        return false;
     }
     // Check existing consent: all requested scopes must already be consented
     match state.storage.consent().get(user_id, &client.id).await {
@@ -420,7 +438,7 @@ pub async fn authorize(
     let scopes: Vec<String> = params.scope.split_whitespace().map(String::from).collect();
 
     // If prompt=consent, force consent screen even if already granted
-    let force_consent = params.prompt.as_deref() == Some("consent");
+    let force_consent = wants_consent(params.prompt.as_deref());
 
     // prompt=login: ignore the browser's existing session and show the sign-in page.
     let force_login = must_show_login(params.prompt.as_deref());
@@ -466,6 +484,10 @@ pub struct AuthorizeLoginRequest {
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
     pub nonce: Option<String>,
+    /// The app's `prompt`, as the hosted page forwards it. Only `consent` acts here: the person is
+    /// asked for a third-party app's consent again even if it was granted before (a first-party app
+    /// has no consent screen). `login` was met by the sign-in that produced the bearer.
+    pub prompt: Option<String>,
     /// Deserialized for forward-compatibility but not validated here —
     /// the GET /authorize handler already validates response_type before
     /// redirecting to Universal Login.
@@ -568,6 +590,15 @@ async fn authorize_with_token(
         return Err(authorize_error(
             ErrorCode::InvalidScope,
             "The requested scope is not allowed for this client",
+        ));
+    }
+
+    // prompt=consent: ask a third-party app's consent again, as `GET /authorize` does. A
+    // first-party app has no consent screen (`POST /authorize/consent` refuses it).
+    if !client.first_party && wants_consent(form.prompt.as_deref()) {
+        return Err(authorize_error(
+            ErrorCode::ConsentRequired,
+            "User consent is required",
         ));
     }
 

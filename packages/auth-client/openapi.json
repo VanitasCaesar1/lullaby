@@ -8329,6 +8329,13 @@
               "null"
             ]
           },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's `prompt`, as the hosted page forwards it. Only `consent` acts here: the person is\nasked for a third-party app's consent again even if it was granted before (a first-party app\nhas no consent screen). `login` was met by the sign-in that produced the bearer."
+          },
           "redirect_uri": {
             "type": "string"
           },
