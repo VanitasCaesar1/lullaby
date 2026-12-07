@@ -1,7 +1,7 @@
 # Release: on a tag v<major>.<minor>.<patch>[-pre], check that the tag is the workspace version,
 # build the image for linux/amd64 and linux/arm64 and push it to GitHub Container Registry as
 # ghcr.io/vanitascaesar1/lullaby:<version>, :<major>.<minor> (and :latest for a stable release),
-# with OCI labels and a build provenance attestation. The image build runs the same checks as
+# with OCI labels, a build provenance attestation, a keyless cosign signature and an SPDX SBOM. The image build runs the same checks as
 # CI's (fmt, clippy, the unit tests, the web typecheck and tests); the database-backed suite runs
 # in ci.yml on the tagged commit.
 #
@@ -125,4 +125,31 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      # Keyless signature of the image digest (GitHub OIDC, recorded in the Rekor transparency log). The signing
+      # identity is this workflow at the tag, which is what `cosign verify` checks (upgrading.mdx, "Making a release").
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      # SBOM: syft reads the pushed image (the registry copy, by digest) and writes SPDX JSON. The file is kept as a
+      # workflow artifact (downloadable) and attested to the image with actions/attest-sbom (verifiable with
+      # `gh attestation verify`). One scan gives both, so the build's own `sbom: true` attestation is not also enabled.
+      - name: SBOM (SPDX JSON)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: lullaby-${{ steps.version.outputs.version }}.spdx.json
+          artifact-name: lullaby-${{ steps.version.outputs.version }}.spdx.json
+
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: lullaby-${{ steps.version.outputs.version }}.spdx.json
           push-to-registry: true

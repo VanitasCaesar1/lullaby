@@ -284,6 +284,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
   `400 phone_number_rejected` before any provider call or budget; both empty by default, which allows every country, so
   set the allow-list in production), `hourly_ceiling`, `country_hourly_limits` and `fail_open_when_cache_down`, each with
   an `SMS_*` environment override (`contracts/config.txt`). No country or premium-rate list ships in the code.
+- Release images are signed with cosign (keyless) and carry a build provenance attestation and an SPDX SBOM; the
+  Dockerfile pins its base images by digest, and CI scans the image for fixed CRITICAL and HIGH vulnerabilities
+  (`site/content/docs/getting-started/upgrading.mdx`, "Verify an image").
 - The licence: Lullaby is licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`). The crates and
   `@lullaby/auth-client` declare `Apache-2.0`, and the image carries `org.opencontainers.image.licenses`.
 - Console kit parts `RowActions` and `StatusText` (internal, not public names; the console's screens use them from phase 5b): a row's
