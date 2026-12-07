@@ -791,3 +791,109 @@ async fn authorize_refuses_plain_pkce_and_an_unregistered_redirect_uri() {
     assert!(!res.headers.contains_key(header::LOCATION));
     assert!(!res.text().contains("evil.example"));
 }
+
+// ── The signed-in rate limit (`account`, per account) ───────────────────────
+
+/// `GET /profile` as `token`, from the client address `ip`.
+async fn profile_from(
+    app: &axum::Router,
+    token: &str,
+    ip: &str,
+) -> crate::test_support::TestResponse {
+    let req = axum::http::Request::builder()
+        .method(Method::GET)
+        .uri("/profile")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-real-ip", ip)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    send(app, req).await
+}
+
+/// Shared by the two budget tests: the same assertions with the in-process window (no cache) and
+/// with the cache counting.
+async fn account_budget_is_per_account(mut state: AppState) {
+    state.account_rate_limiter =
+        std::sync::Arc::new(crate::ratelimit::AdminRateLimiter::named("account", 3, 60));
+    let app = app_for(state.clone()).await;
+    let a = register_and_sign_in(&app, &state, "acct-a").await;
+    let b = register_and_sign_in(&app, &state, "acct-b").await;
+    let shared_ip = "203.0.113.77";
+
+    // A request that authentication refuses is 401, not 429, and spends nobody's budget: send
+    // more of them than the limit allows, from the same address, before any real request.
+    for _ in 0..6 {
+        let res = profile_from(&app, "not-a-token", shared_ip).await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text());
+    }
+    let res = send(
+        &app,
+        axum::http::Request::builder()
+            .method(Method::GET)
+            .uri("/profile")
+            .header("x-real-ip", shared_ip)
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    // Account A spends its three, and the fourth is 429 `rate_limited` with `Retry-After`.
+    for n in 0..3 {
+        let res = profile_from(&app, &a.access, shared_ip).await;
+        assert_eq!(res.status, StatusCode::OK, "request {n}: {}", res.text());
+    }
+    let limited = profile_from(&app, &a.access, shared_ip).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.json()["error"], json!("rate_limited"));
+    let retry: u64 = limited
+        .headers
+        .get(header::RETRY_AFTER)
+        .expect("Retry-After")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&retry), "{retry}");
+
+    // Account B, from the same address, is unaffected, and so is A's refusal of a bad token.
+    for n in 0..3 {
+        let res = profile_from(&app, &b.access, shared_ip).await;
+        assert_eq!(res.status, StatusCode::OK, "B request {n}: {}", res.text());
+    }
+    assert_eq!(
+        profile_from(&app, &b.access, shared_ip).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // A's budget follows A to another address.
+    assert_eq!(
+        profile_from(&app, &a.access, "203.0.113.78").await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    delete_users(&state, &[&a, &b]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signed_in_routes_are_limited_per_account_without_a_cache() {
+    if test_database_url().is_none() {
+        return;
+    }
+    let _row = ROW_LOCK.read().await;
+    // The default test state has the cache switched off: the in-process window counts.
+    account_budget_is_per_account(open_state().await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signed_in_routes_are_limited_per_account_through_the_cache() {
+    if test_database_url().is_none() {
+        return;
+    }
+    let _row = ROW_LOCK.read().await;
+    let Some((state, _redis)) =
+        test_state_with_redis(|c| c.security.test_account_register = true).await
+    else {
+        eprintln!("skipped: no redis-server");
+        return;
+    };
+    account_budget_is_per_account(state).await;
+}

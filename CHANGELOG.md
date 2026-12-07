@@ -63,6 +63,10 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 Changes to how a flow behaves, with no switch (before 1.0 they ship without one; see
 [the compatibility promise](site/content/docs/reference/compatibility.mdx)).
 
+- The signed-in account routes (`/profile`, `/account/*`, `/authorize/consent`, the organization routes and the rest
+  behind the sign-in check) answer `429 rate_limited` with `Retry-After` past 600 requests a minute per account. Before,
+  they had no limit. A request with a missing or invalid token is still `401` and is not counted.
+
 - Apps that send `prompt=consent` now see the consent screen every time, also right after the hosted sign-in, as the
   specification says. `POST /authorize` takes an optional `prompt` field; only `consent` acts there.
 - **Availability, security (ASVS 15.2.2):** a request body over its route's limit is refused with `413` and

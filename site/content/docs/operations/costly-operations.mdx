@@ -15,6 +15,7 @@ reviewer can check them.
 
 | Bound | Value | Where |
 |---|---|---|
+| Signed-in account routes | 600 a minute per account (`account` tier) | `crates/api/src/ratelimit.rs` |
 | Body size, ordinary route | 64 KiB, `server.max_body_bytes` | `crates/api/src/request_limits.rs` |
 | Body size, larger routes | SAML response 776 KiB, SAML configuration 2 MiB + 16 KiB, brand assets 1 MiB, branding 1 MiB, SCIM 512 KiB, `/internal/*` 256 KiB | `request_limits.rs` |
 | Time to the response head | 30 s, `server.request_timeout_secs`; answered `408 request_timeout` | `request_limits.rs` |
@@ -94,9 +95,6 @@ Set the timeouts in front of Lullaby to match:
 
 These are open. Plan around them until they close.
 
-- **Signed-in routes have no rate limit.** The account routes (`/profile`, `/account/*`, `/authorize/consent` and the
-  rest behind the sign-in check) are limited only by the token their caller holds. Console routes are limited (30 a
-  minute). Limit by token or address at the proxy if a signed-in client could flood them.
 - **The audit chain check can outlast the request timeout.** On a long chain, `/admin/audit/verify` is answered `408`.
 - **The older audit export builds its whole answer in memory,** up to 10,000 events. Prefer `/admin/audit/export/v2`
   and its cursor.

@@ -126,6 +126,9 @@ pub struct AppState {
     /// (`developer_cred:<kind>:<id>`).
     pub developer_credential_rate_limiter: Arc<ratelimit::AdminRateLimiter>,
     pub public_rate_limiter: Arc<ratelimit::PublicRateLimiter>,
+    /// Signed-in account routes (`protected_routes`), after authentication: 600 a minute per
+    /// account (`account`, keyed by user id).
+    pub account_rate_limiter: Arc<ratelimit::AdminRateLimiter>,
     /// Sends batches of audit events to a log stream's receiver: the log-stream worker and the
     /// console's `test` route share it (a stub in tests).
     pub log_stream_sink: Arc<dyn lullaby_core::log_stream::Sink>,
@@ -742,6 +745,11 @@ async fn main() -> anyhow::Result<()> {
             60,
         )),
         developer_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named("developer", 600, 60)),
+        account_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named(
+            "account",
+            ratelimit::ACCOUNT_REQUESTS_PER_MINUTE,
+            60,
+        )),
         developer_credential_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named(
             "developer_cred",
             120,
@@ -783,6 +791,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::clone(&state.events_rate_limiter),
         Arc::clone(&state.developer_rate_limiter),
         Arc::clone(&state.developer_credential_rate_limiter),
+        Arc::clone(&state.account_rate_limiter),
     );
     // The OpenFGA mirror (`[openfga]`, cargo feature `openfga`): the boot sets the queue's switch
     // from the configuration every time, so with no `[openfga]` (or `write = false`) the

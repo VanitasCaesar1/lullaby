@@ -17,6 +17,12 @@ Production refuses to start without a cache URL.
 | `token` | `/token`, `/refresh` and other token routes | 30 a minute |
 | `sso` | SSO start, SAML ACS, OIDC callback, `/sso/handoff` | 120 a minute, plus 1,200 a minute per organization |
 | `general` | every other public route | 60 a minute |
+| `account` | the signed-in account routes (`/profile`, `/account/*`, `/authorize/consent`, the organization routes and the rest behind the sign-in check) | 600 a minute per account (user id), not per address |
+
+The `account` tier counts after the sign-in check, so a request with a missing or bad token is `401` and spends nobody's
+budget, one person behind a shared address does not use up other people's, and one token cannot flood from many
+addresses. Nothing in the web app polls and a page loads with a handful of requests, so 600 (ten a second) is out of
+reach in normal use.
 
 Other budgets: console routes 30 a minute per address; `/internal/*` routes have their own tiers (see
 [Machine clients](../clients/machine-clients.mdx)); SCIM 600 a minute per token and 1,200 per directory; an organization machine

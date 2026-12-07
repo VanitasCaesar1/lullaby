@@ -882,6 +882,12 @@ pub fn create_router_recorded(state: AppState) -> (Router, Vec<Recorded>) {
             handlers::org_webhooks::replay_webhook_delivery,
         )
         .mount(&mut recorded)
+        // The per-account limit goes on first, so it is the inner layer: it runs after
+        // `auth_middleware` (layers added later run first) and reads the user id that inserts.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::ratelimit::account_rate_limit_middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -1459,6 +1465,10 @@ pub fn create_router_recorded(state: AppState) -> (Router, Vec<Recorded>) {
             handlers::rights_requests::create_rights_request,
         )
         .mount(&mut recorded)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::ratelimit::account_rate_limit_middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
