@@ -48,13 +48,13 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V12 Secure communication | 9 | 1 | 0 | 6 | 0 | 2 |
 | V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
 | V14 Data protection | 9 | 3 | 1 | 5 | 0 | 0 |
-| V15 Secure coding and architecture | 13 | 6 | 2 | 3 | 2 | 0 |
+| V15 Secure coding and architecture | 13 | 7 | 3 | 3 | 0 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **123** | **38** | **54** | **6** | **32** |
+| **All** | **253** | **124** | **39** | **54** | **4** | **32** |
 
 
-Of the 221 requirements that apply, 55.7 percent are met. Counting met, untested rows as well, 72.9 percent have a control in place.
+Of the 221 requirements that apply, 56.1 percent are met. Counting met, untested rows as well, 73.8 percent have a control in place.
 
 ## Known gaps
 
@@ -74,7 +74,6 @@ Writing this page turned up more weak points. They are in the tables with the re
 - 10.4.2: reuse of an authorization code is refused, but tokens already issued from it stay valid.
 - 11.2.3: RS256 token signing keys are RSA-2048.
 - 13.4.5: `/health/detailed` and `/version` answer without authentication.
-- 15.1.1, 15.1.2: no dependency remediation policy or SBOM.
 - 6.1.2 and 6.2.11: no list of context-specific words.
 - Several rows are `met, untested` because the handler has no test of its own: the HTTP security headers other than the CSP, the authorization code lifetime, and the breached-password check at registration and change.
 
@@ -369,8 +368,8 @@ Writing this page turned up more weak points. They are in the tables with the re
 
 | Requirement | Lullaby control | Test | Status |
 |---|---|---|---|
-| **15.1.1** (L1) Remediation time frames for vulnerable components are documented | `SECURITY.md` sets report handling times, not dependency remediation times | none | gap |
-| **15.1.2** (L2) A software inventory or SBOM is maintained | Lockfiles (`Cargo.lock`, `package-lock.json`) exist; no SBOM is generated | none | gap |
+| **15.1.1** (L1) Remediation time frames for vulnerable components are documented | `SECURITY.md`, "Vulnerable dependencies": fixed versions within 7, 30 or 90 days by severity, waivers in `.cargo/audit.toml` with a reason and a drop condition, re-read before each release, and routine updates within 30 days (90 for a major) | none (documentation) | met |
+| **15.1.2** (L2) A software inventory or SBOM is maintained | Lockfiles (`Cargo.lock`, `package-lock.json`); each release writes an SPDX SBOM of the image with syft and attests it to the image digest (`.github/workflows/release.yml`). No release has run since the step was added | none | met, untested |
 | **15.1.3** (L2) Resource-demanding functions are documented | `operations/costly-operations.mdx` lists each costly operation (Argon2, outbound calls, SMS and email, exports, key generation, SCIM, background jobs), what bounds it, the timeouts that keep a response inside a client's, and the open gaps | none (documentation) | met |
 | **15.2.1** (L1) Components are within remediation time frames | The `audit` job in `.github/workflows/ci.yml` runs `cargo audit`; no equivalent for the `web/`, `packages/` and `site/` npm trees | none | partial |
 | **15.2.2** (L2) Defences against loss of availability | Argon2 permits and a ceiling on stored hash cost, rate tiers (the per-account tier on signed-in routes included), capped counters; a request body ceiling (`server.max_body_bytes`, 64 KiB, with larger ceilings for the SAML, brand, SCIM and `/internal/*` routes) answered `413`, and a request timeout (`server.request_timeout_secs`, 30 s) answered `408`, both in `crates/api/src/request_limits.rs`. Axum's `serve` has no header-read timeout, so the reverse proxy must set one (`operations/rate-limiting.mdx`) | `auth/src/password.rs::a_stored_hash_with_an_extreme_memory_cost_is_refused_quickly`<br />`ratelimit.rs::without_a_cache_the_process_still_limits`<br />`security_flow_tests.rs::signed_in_routes_are_limited_per_account_through_the_cache`<br />`request_limits_tests.rs::a_body_over_the_limit_is_413_with_the_error_body_and_the_handler_never_runs`<br />`request_limits_tests.rs::a_handler_slower_than_the_timeout_is_408_with_the_error_body`<br />`request_limits_tests.rs::a_streamed_response_is_not_cut_by_the_timeout`<br />`common/src/config.rs::request_limits_default_and_refuse_zero_and_absurd_values` | met |
