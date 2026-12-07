@@ -180,6 +180,7 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- `totp-rs` 6; codes, secrets and otpauth URLs are unchanged.
 - `hmac` 0.13 and `sha2`/`sha1` 0.11; no change to any MAC or hash output (webhook signatures, protection keys and
   code hashes are byte for byte what they were).
 - **Sign in with Apple, security:** the ES256 `client_secret` is signed once and reused for its five-minute life
