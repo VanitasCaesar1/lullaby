@@ -41,7 +41,7 @@ base64 = "0.23"
 # "conditional-ui" adds the discoverable (username-less) login ceremony.
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 url = "2.5"
-hmac = "0.12"
+hmac = "0.13"
 hex = "0.4"
 reqwest = { version = "0.12", features = ["json"] }
 # SMTP email provider (email.rs): message building and an async SMTP client with STARTTLS/TLS
