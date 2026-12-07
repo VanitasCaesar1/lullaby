@@ -246,6 +246,11 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 - Social and upstream browser sign-in issued an authorization code straight to the requesting app: a third-party app
   got a code, with scopes it was not registered for and without PKCE or its nonce, for a person who never consented.
   The code now goes through the `/authorize` checks (see Behaviour).
+- An authorization code used a second time now revokes what its first exchange issued (RFC 6749 section 4.1.2). The
+  second exchange still answers `invalid_grant`, and the session the first one created ends: its refresh token is
+  refused and its access tokens introspect as inactive. The replay is audited as `Token.Revoked`. Before, the replay
+  was refused but the tokens from the first exchange stayed valid. A used code is kept for ten minutes (migration 009
+  adds `session_id` and `consumed_at` to `authorization_codes`); the retention job then removes it.
 - LDAP sign-in refuses an empty password before it asks the directory. A name with an empty password is an
   unauthenticated bind, which many directories answer with success, so anyone could sign in as any directory account.
 - The refresh grant at `POST /token` claims the refresh token in one transaction, as `/refresh` does: of concurrent

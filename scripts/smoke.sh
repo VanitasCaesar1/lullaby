@@ -272,10 +272,6 @@ if [ -n "$app_access" ] && [ -n "$app_refresh" ] && [ -n "$id_token" ]; then ok 
 else bad "code exchange" "$tokens"; fi
 id_claims="$(cut -d. -f2 <<< "$id_token" | tr '_-' '/+' | { read -r p; pad=$(( (4 - ${#p} % 4) % 4 )); printf '%s%s' "$p" "$(printf '=%.0s' $(seq 1 $pad))"; } | openssl base64 -d -A 2>/dev/null || true)"
 check "the ID token carries the nonce and the app as audience" jqt --arg n "$nonce" '.nonce == $n and ((.aud | tostring) | contains("smoke-web"))' <<< "$id_claims"
-replay="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/token" -u "smoke-web:$web_secret" \
-  --data-urlencode grant_type=authorization_code --data-urlencode "code=$auth_code" \
-  --data-urlencode "redirect_uri=$redirect" --data-urlencode "code_verifier=$verifier")"
-check "a spent code is refused (400)" test "$replay" = 400
 
 ui="$(curl -sS "$base/userinfo" -H "authorization: Bearer $app_access")"
 check "GET /userinfo returns the person" jqt --arg e "$email" --arg u "$user_id" '.sub == $u and .email == $e' <<< "$ui"
@@ -325,6 +321,12 @@ check "introspection says the revoked session's access token is inactive" jqt '.
 old="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/token" -u "smoke-web:$web_secret" \
   --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$app_refresh")"
 check "the rotated-out refresh token is refused" test "$old" != 200
+# A spent code is refused. Also replayed last: a replayed code revokes the session its first exchange
+# started (RFC 6749 section 4.1.2), which the checks above use.
+replay="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/token" -u "smoke-web:$web_secret" \
+  --data-urlencode grant_type=authorization_code --data-urlencode "code=$auth_code" \
+  --data-urlencode "redirect_uri=$redirect" --data-urlencode "code_verifier=$verifier")"
+check "a spent code is refused (400)" test "$replay" = 400
 
 echo "== machine client: client credentials and an /internal route"
 m2m="$(curl -sS -X POST "$base/token" --data-urlencode grant_type=client_credentials \

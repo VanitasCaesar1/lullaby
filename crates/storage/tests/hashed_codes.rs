@@ -101,11 +101,22 @@ async fn an_authorization_code_is_stored_hashed_and_found_by_the_raw_code() {
     let got = env.storage.codes().get(&raw).await.unwrap().unwrap();
     assert_eq!(got.code, raw);
     assert!(env.storage.codes().get(&hash).await.unwrap().is_none());
-    let used = env.storage.codes().consume(&raw).await.unwrap().unwrap();
+    let used = env
+        .storage
+        .codes()
+        .consume(&raw, uuid::Uuid::new_v4())
+        .await
+        .unwrap()
+        .unwrap();
     assert!(used.used);
     assert_eq!(used.code, raw);
     assert!(
-        env.storage.codes().consume(&raw).await.unwrap().is_none(),
+        env.storage
+            .codes()
+            .consume(&raw, uuid::Uuid::new_v4())
+            .await
+            .unwrap()
+            .is_none(),
         "one use"
     );
     // The hash of a code is not a code: presenting what a database read yields redeems nothing.
@@ -118,7 +129,7 @@ async fn an_authorization_code_is_stored_hashed_and_found_by_the_raw_code() {
     assert!(env
         .storage
         .codes()
-        .consume(&sha256_hex(&other))
+        .consume(&sha256_hex(&other), uuid::Uuid::new_v4())
         .await
         .unwrap()
         .is_none());
@@ -232,4 +243,65 @@ async fn a_device_code_is_stored_hashed_and_its_user_code_is_not() {
 
     store.delete_by_hash(&polled.device_code).await.unwrap();
     assert!(store.get_by_device_code(&raw).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_used_code_keeps_its_session_for_a_replay_until_cleanup_ages_it_out() {
+    let Some(env) = setup().await else { return };
+    let raw = token();
+    env.storage
+        .codes()
+        .create(&auth_code(&raw, "hashed-codes-replay"))
+        .await
+        .unwrap();
+    let hash = sha256_hex(&raw);
+
+    assert!(env
+        .storage
+        .codes()
+        .replayed_session(&raw)
+        .await
+        .unwrap()
+        .is_none());
+    let session_id = uuid::Uuid::new_v4();
+    let used = env
+        .storage
+        .codes()
+        .consume(&raw, session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let found = env.storage.codes().replayed_session(&raw).await.unwrap();
+    assert_eq!(found, Some((used.user_id, session_id)));
+    // A second consume does not replace the recorded session.
+    assert!(env
+        .storage
+        .codes()
+        .consume(&raw, uuid::Uuid::new_v4())
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        env.storage.codes().replayed_session(&raw).await.unwrap(),
+        found
+    );
+
+    // Cleanup keeps a recent used code and drops one past the retention window.
+    env.storage.codes().cleanup_expired().await.unwrap();
+    const BY_CODE: &str = "SELECT count(*) FROM authorization_codes WHERE code = $1";
+    assert_eq!(env.count(BY_CODE, &hash).await, 1);
+    sqlx::query("UPDATE authorization_codes SET consumed_at = NOW() - INTERVAL '11 minutes' WHERE code = $1")
+        .bind(&hash)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert!(env
+        .storage
+        .codes()
+        .replayed_session(&raw)
+        .await
+        .unwrap()
+        .is_none());
+    env.storage.codes().cleanup_expired().await.unwrap();
+    assert_eq!(env.count(BY_CODE, &hash).await, 0);
 }
