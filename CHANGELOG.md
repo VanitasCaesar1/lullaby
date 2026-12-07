@@ -182,6 +182,10 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 - `hmac` 0.13 and `sha2`/`sha1` 0.11; no change to any MAC or hash output (webhook signatures, protection keys and
   code hashes are byte for byte what they were).
+- **Sign in with Apple, security:** the ES256 `client_secret` is signed once and reused for its five-minute life
+  (signed again a minute before it expires) instead of on every Apple sign-in. The `.p8` key now signs at most once
+  every four minutes per app, so no request can make it sign on demand while `p256` 0.13 is in the tree
+  (RUSTSEC-2026-0387, timing variability in its arithmetic). The waiver in `.cargo/audit.toml` now names this use.
 - Signing keys use `rsa` 0.10 (the fix for RUSTSEC-2023-0071, the Marvin timing side channel) for key generation, PKCS#8
   storage and the JWKS values. Stored keys load unchanged: the `kid`, the JWKS `n` and `e`, the PKCS#8 PEM and the
   RS256 signatures are byte for byte what they were. `rsa` 0.9 remains in the build through `jsonwebtoken` 10 and

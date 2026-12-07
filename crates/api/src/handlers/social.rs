@@ -1597,27 +1597,98 @@ async fn hand_off_to_hosted_page(
     )
 }
 
-/// Build Apple's `client_secret` — an ES256 JWT signed with the `.p8` key.
+/// How long a signed Apple `client_secret` is valid. Apple accepts up to six months; five
+/// minutes keeps a leaked one short-lived.
+const APPLE_SECRET_TTL_SECS: i64 = 300;
+/// A cached secret is signed again this long before it expires, so one in use never lapses.
+const APPLE_SECRET_RENEW_BEFORE_SECS: i64 = 60;
+
+/// The last Apple `client_secret` signed, with what it was signed from. Reusing it means the
+/// private key signs at most once every four minutes per app, not once per sign-in: a request can no longer make the
+/// server sign on demand (RUSTSEC-2026-0387 is timing variability in the ECDSA arithmetic).
+struct AppleSecret {
+    team_id: String,
+    key_id: String,
+    client_id: String,
+    private_key_pem: String,
+    secret: String,
+    expires_at: i64,
+}
+
+static APPLE_SECRET: std::sync::Mutex<Option<AppleSecret>> = std::sync::Mutex::new(None);
+
+/// Apple's `client_secret`: an ES256 JWT signed with the `.p8` key, reused from the cache while
+/// it has more than `APPLE_SECRET_RENEW_BEFORE_SECS` left and the key settings are unchanged.
 fn apple_client_secret(client_id: &str) -> Result<String, String> {
     let team_id = env_var("APPLE_TEAM_ID")?;
     let key_id = env_var("APPLE_KEY_ID")?;
     // Env may store the PEM with literal "\n" — normalize to real newlines.
     let private_key_pem = env_var("APPLE_PRIVATE_KEY")?.replace("\\n", "\n");
+    cached_apple_secret(
+        &APPLE_SECRET,
+        &team_id,
+        &key_id,
+        client_id,
+        &private_key_pem,
+        Utc::now().timestamp(),
+    )
+}
 
+fn cached_apple_secret(
+    cache: &std::sync::Mutex<Option<AppleSecret>>,
+    team_id: &str,
+    key_id: &str,
+    client_id: &str,
+    private_key_pem: &str,
+    now: i64,
+) -> Result<String, String> {
+    // A poisoned lock only means another thread panicked mid-update; the value is still a whole
+    // `Option`, so take it rather than fail the sign-in.
+    let mut slot = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(c) = slot.as_ref() {
+        if c.team_id == team_id
+            && c.key_id == key_id
+            && c.client_id == client_id
+            && c.private_key_pem == private_key_pem
+            && now < c.expires_at - APPLE_SECRET_RENEW_BEFORE_SECS
+        {
+            return Ok(c.secret.clone());
+        }
+    }
+    let expires_at = now + APPLE_SECRET_TTL_SECS;
+    let secret = sign_apple_secret(team_id, key_id, client_id, private_key_pem, now, expires_at)?;
+    *slot = Some(AppleSecret {
+        team_id: team_id.to_string(),
+        key_id: key_id.to_string(),
+        client_id: client_id.to_string(),
+        private_key_pem: private_key_pem.to_string(),
+        secret: secret.clone(),
+        expires_at,
+    });
+    Ok(secret)
+}
+
+fn sign_apple_secret(
+    team_id: &str,
+    key_id: &str,
+    client_id: &str,
+    private_key_pem: &str,
+    now: i64,
+    expires_at: i64,
+) -> Result<String, String> {
     let key = jsonwebtoken::EncodingKey::from_ec_pem(private_key_pem.as_bytes())
         .map_err(|e| format!("invalid Apple private key: {}", e))?;
-
-    let now = Utc::now();
     let claims = serde_json::json!({
         "iss": team_id,
-        "iat": now.timestamp(),
-        "exp": (now + Duration::minutes(5)).timestamp(),
+        "iat": now,
+        "exp": expires_at,
         "aud": "https://appleid.apple.com",
         "sub": client_id,
     });
-
     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
-    header.kid = Some(key_id);
+    header.kid = Some(key_id.to_string());
     jsonwebtoken::encode(&header, &claims, &key)
         .map_err(|e| format!("failed to sign Apple client secret: {}", e))
 }
@@ -2032,4 +2103,81 @@ fn has_login_method_after_unlink(user: &User, remaining_social: usize) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod apple_secret_tests {
+    use super::*;
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+
+    /// A P-256 key made at run time (no key file in the repository).
+    fn pem() -> String {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        String::from_utf8(key.private_key_to_pem_pkcs8().unwrap()).unwrap()
+    }
+
+    fn claims(jwt: &str) -> serde_json::Value {
+        let payload = jwt.split('.').nth(1).unwrap();
+        let bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, payload)
+                .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn the_secret_is_reused_until_shortly_before_it_expires() {
+        let cache = std::sync::Mutex::new(None);
+        let key = pem();
+        let t0 = 1_000_000;
+        let a = cached_apple_secret(&cache, "TEAM", "KID", "app.web", &key, t0).unwrap();
+        let c = claims(&a);
+        assert_eq!(c["iss"], "TEAM");
+        assert_eq!(c["sub"], "app.web");
+        assert_eq!(c["aud"], "https://appleid.apple.com");
+        assert_eq!(c["iat"], t0);
+        assert_eq!(c["exp"], t0 + APPLE_SECRET_TTL_SECS);
+
+        // Inside the window: the same token, no new signature (ECDSA would differ every time).
+        let later = t0 + APPLE_SECRET_TTL_SECS - APPLE_SECRET_RENEW_BEFORE_SECS - 1;
+        let b = cached_apple_secret(&cache, "TEAM", "KID", "app.web", &key, later).unwrap();
+        assert_eq!(a, b);
+
+        // Close to expiry: signed again, with a fresh lifetime.
+        let renew = t0 + APPLE_SECRET_TTL_SECS - APPLE_SECRET_RENEW_BEFORE_SECS;
+        let c2 = cached_apple_secret(&cache, "TEAM", "KID", "app.web", &key, renew).unwrap();
+        assert_ne!(a, c2);
+        assert_eq!(claims(&c2)["exp"], renew + APPLE_SECRET_TTL_SECS);
+    }
+
+    #[test]
+    fn a_change_to_any_setting_signs_a_new_secret() {
+        let cache = std::sync::Mutex::new(None);
+        let (key, other) = (pem(), pem());
+        let t = 1_000_000;
+        let a = cached_apple_secret(&cache, "TEAM", "KID", "app.web", &key, t).unwrap();
+        for (team, kid, client, k) in [
+            ("OTHER", "KID", "app.web", &key),
+            ("TEAM", "KID2", "app.web", &key),
+            ("TEAM", "KID", "app.other", &key),
+            ("TEAM", "KID", "app.web", &other),
+        ] {
+            let b = cached_apple_secret(&cache, team, kid, client, k, t).unwrap();
+            assert_ne!(a, b, "{team} {kid} {client}");
+            assert_eq!(claims(&b)["sub"], client);
+            // Back to the first settings: signed again, since the cache holds one entry.
+            let _ = cached_apple_secret(&cache, "TEAM", "KID", "app.web", &key, t).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_bad_key_is_an_error_and_is_not_cached() {
+        let cache = std::sync::Mutex::new(None);
+        let err =
+            cached_apple_secret(&cache, "TEAM", "KID", "app.web", "not a key", 1).unwrap_err();
+        assert!(err.contains("invalid Apple private key"), "{err}");
+        assert!(cache.lock().unwrap().is_none());
+    }
 }
