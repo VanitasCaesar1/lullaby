@@ -5,6 +5,8 @@ target/
 
 # Local data directory
 data/
+# Source data files compiled into the binary
+!crates/common/src/data/
 
 # Persistent keys (generated on first run)
 keys/

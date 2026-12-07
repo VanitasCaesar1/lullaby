@@ -39,7 +39,7 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V3 Web frontend security | 19 | 8 | 4 | 5 | 0 | 2 |
 | V4 API and web service | 10 | 1 | 2 | 0 | 0 | 7 |
 | V5 File handling | 9 | 5 | 2 | 0 | 1 | 1 |
-| V6 Authentication | 35 | 19 | 6 | 8 | 2 | 0 |
+| V6 Authentication | 35 | 20 | 6 | 7 | 2 | 0 |
 | V7 Session management | 18 | 11 | 2 | 5 | 0 | 0 |
 | V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
 | V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
@@ -51,10 +51,10 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **118** | **38** | **58** | **7** | **32** |
+| **All** | **253** | **119** | **38** | **57** | **7** | **32** |
 
 
-Of the 221 requirements that apply, 53.4 percent are met. Counting met, untested rows as well, 70.6 percent have a control in place.
+Of the 221 requirements that apply, 53.8 percent are met. Counting met, untested rows as well, 71.0 percent have a control in place.
 
 ## Known gaps
 
@@ -190,7 +190,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **6.2.1** (L1) Passwords are at least 8 characters | `PasswordPolicy::default` has `min_length: 8` (`crates/common/src/password_policy.rs`); 15 is not the default | `common/src/password_policy.rs::rejects_one_below_min_length`<br />`common/src/password_policy.rs::accepts_exactly_min_length` | met |
 | **6.2.2** (L1) Users can change their password | `PUT /password` (`handlers/account.rs` `change_password`) | `security_flow_tests.rs::changing_a_password_needs_the_current_one_and_a_strong_new_one` | met |
 | **6.2.3** (L1) Password change needs the current and the new password | `change_password` verifies the current password; wrong tries are capped at five | `handlers/session_revoke_on_change_tests.rs::wrong_current_password_is_capped_at_five_tries` | met |
-| **6.2.4** (L1) New passwords are checked against the 3,000 most common | Built-in list holds about 100 entries (`is_common_password`); the Have I Been Pwned range check (`enforce` by default) covers far more but fails open on a timeout | `common/src/password_policy.rs::rejects_common_passwords`<br />`handlers/sign_in_breach_tests.rs::hibp_timeout_fails_open_and_writes_no_memo` | partial |
+| **6.2.4** (L1) New passwords are checked against the 3,000 most common | The 3,000 most common passwords (SecLists `10k-most-common.txt`, first 3,000 lines, MIT) merged with the built-in list, matched case-insensitively (`is_common_password`, `crates/common/src/data/README.md`); the Have I Been Pwned range check (`enforce` by default) covers more but fails open on a timeout, so it is extra | `common/src/password_policy.rs::refuses_entries_deep_in_the_common_password_list`<br />`common/src/password_policy.rs::common_password_check_ignores_case`<br />`common/src/password_policy.rs::common_password_set_holds_at_least_3000_distinct_entries`<br />`common/src/password_policy.rs::every_built_in_common_password_is_still_refused` | met |
 | **6.2.5** (L1) Passwords of any composition are allowed | The default policy requires an uppercase letter, a lowercase letter and a digit; an operator can switch each rule off | `common/src/password_policy.rs::test_rejects_no_uppercase` | partial |
 | **6.2.6** (L1) Password fields use `type=password` | Password inputs in `web/src` mask by default (for example `ReauthFields.tsx`) | none | met, untested |
 | **6.2.7** (L1) Paste and password managers are allowed | No paste blocking on password fields; `autoComplete` set to `current-password` and `new-password` | none | met, untested |

@@ -57,6 +57,21 @@ internet). The hard stop is the SMS destination policy and the budget, all confi
   true; the other signals still fail open.
 - Address counters key an IPv6 client by its /64, so one host cannot rotate addresses to dodge them.
 
+## Common passwords
+
+A new password is refused when it is one of the 3,000 most common passwords, whatever the policy's other settings.
+The list is `crates/common/src/data/common-passwords.txt`: the first 3,000 lines of SecLists
+`10k-most-common.txt` (MIT licence; commit and regeneration steps are in `crates/common/src/data/README.md`), merged
+with a short built-in list. A password is lowercased (Unicode-aware) and looked up whole, so `Chandler` and `CHANDLER`
+are refused as `chandler` is; nothing else is trimmed or changed. The set is built once at first use and a check is one
+hash lookup. It needs no network and no setting, and it applies wherever a password is set: sign-up, change, reset and
+an administrator creating an account. A password already set is not checked again at sign-in. About 500 of the 3,000
+entries are 8 characters or longer, so with the default `min_length` of 8 the rest are already refused as too short;
+they still count if `min_length` is lowered.
+
+The breached-password check below covers far more passwords but fails open when Have I Been Pwned does not answer in
+time; this list does not.
+
 ## Breached passwords
 
 New passwords are checked against Have I Been Pwned with k-anonymity (`[password_policy] reject_breached`,
