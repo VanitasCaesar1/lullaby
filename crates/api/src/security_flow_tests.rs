@@ -859,8 +859,11 @@ async fn profile_from(
 /// Shared by the two budget tests: the same assertions with the in-process window (no cache) and
 /// with the cache counting.
 async fn account_budget_is_per_account(mut state: AppState) {
-    state.account_rate_limiter =
-        std::sync::Arc::new(crate::ratelimit::AdminRateLimiter::named("account", 3, 60));
+    // A day-long window: the cache counts in fixed windows aligned to the epoch, and with a
+    // one-minute window a slow run could cross a boundary between requests and start again at zero.
+    state.account_rate_limiter = std::sync::Arc::new(crate::ratelimit::AdminRateLimiter::named(
+        "account", 3, 86_400,
+    ));
     let app = app_for(state.clone()).await;
     let a = register_and_sign_in(&app, &state, "acct-a").await;
     let b = register_and_sign_in(&app, &state, "acct-b").await;
@@ -900,7 +903,7 @@ async fn account_budget_is_per_account(mut state: AppState) {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((1..=60).contains(&retry), "{retry}");
+    assert!((1..=86_400).contains(&retry), "{retry}");
 
     // Account B, from the same address, is unaffected, and so is A's refusal of a bad token.
     for n in 0..3 {
