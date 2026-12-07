@@ -174,7 +174,13 @@ fn consent_url(params: &AuthorizeRequest, scopes: &[String]) -> String {
 /// The hosted sign-in page for `params`: the request it carries on, with the optional parts
 /// (`organization`, `ui_locales`, `login_hint`, `screen_hint`) forwarded when they are valid.
 pub(crate) fn login_url(params: &AuthorizeRequest, force_login: bool) -> String {
-    let mut login_url = String::from("/universal-login?");
+    hosted_page_url("/universal-login", params, force_login)
+}
+
+/// `login_url` for another hosted page that carries on the same request (the social handoff
+/// page, `/sign-in/sso`).
+pub(crate) fn hosted_page_url(path: &str, params: &AuthorizeRequest, force_login: bool) -> String {
+    let mut login_url = format!("{path}?");
     login_url.push_str(&format!(
         "client_id={}",
         urlencoding::encode(&params.client_id)

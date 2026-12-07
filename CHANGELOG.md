@@ -73,8 +73,8 @@ Changes to how a flow behaves, with no switch (before 1.0 they ship without one;
 
 - **Social and upstream sign-in, security:** a browser sign-in through Google, Apple or an upstream provider now ends
   in a code only through the checks `GET /authorize` applies (the same functions). A third-party app gets a code only
-  for scopes the person already granted it; first time, the browser goes to the hosted sign-in page with the request,
-  where consent is asked. A scope the client is not registered for is `invalid_scope`, and a public client without
+  for scopes the person already granted it; first time, the sign-in is handed to the hosted page, which asks for consent
+  and the app's terms (see Fixed). A scope the client is not registered for is `invalid_scope`, and a public client without
   PKCE (`code_challenge`, `S256`) is `invalid_request`, back to the app's `redirect_uri` before the provider is asked.
   The start routes take `scope`, `state` (social; upstream already did), `code_challenge`, `code_challenge_method`,
   `nonce` and `prompt` as `/authorize` does, and the code and the ID token carry the PKCE challenge and the nonce.
@@ -243,6 +243,14 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 - LDAP applies its `[ldap.tls]` settings. `ca_cert_path` and `danger_accept_invalid_certs` were read but never used:
   a private CA was ignored, so its directory could not be verified. The CA file's certificates are now trusted in
   addition to the system roots, and a file that cannot be read or holds no certificate is refused with a clear error.
+- A person who signs in with Google, Apple or an upstream provider for a third-party app that needs consent or the
+  app's terms can now reach those steps. The callback used to send the browser to the hosted sign-in page, which has no
+  social buttons, so a person with no other way in was stuck. It now hands the verified sign-in over the way SSO does: a
+  session with no organization and no refresh token, a one-time handoff of 60 seconds bound to the browser by an
+  `HttpOnly` cookie, and `303 /sign-in/sso?<the app's request>#h=<secret>`. The page spends it with `POST /sso/handoff`
+  (`use = "authorize"` only; `web_session` and `auto` are refused, and the handoff is spent) and then `POST /authorize`,
+  where consent and terms run. `account.org_name` in the handoff answer is an empty string for such a
+  handoff. First-party apps and apps the person already consented to still get the code from the callback.
 - Social and upstream browser sign-in issued an authorization code straight to the requesting app: a third-party app
   got a code, with scopes it was not registered for and without PKCE or its nonce, for a person who never consented.
   The code now goes through the `/authorize` checks (see Behaviour).

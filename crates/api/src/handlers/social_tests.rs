@@ -29,9 +29,11 @@ use lullaby_core::{backdate_cached_discovery, RsaKeyPair, UpstreamConfig};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::handlers::sign_in_experience::tests::authed;
 use crate::handlers::sign_in_experience::tests::ROW_LOCK;
 use crate::test_support::{
-    app_for, send, spawn_stub, test_database_url, test_state_with, Stub, TestResponse,
+    app_for, handoff_request, post_handoff_auto, send, spawn_stub, test_database_url,
+    test_state_with, Stub, TestResponse,
 };
 use crate::AppState;
 
@@ -1464,6 +1466,440 @@ async fn callback_with(
     callback(env, "good-code", &id).await
 }
 
+// ── Browser flow: the handoff to the hosted consent and terms steps ──────────────
+
+/// The handoff page the callback sends a signed-in person to when the app's request needs a step
+/// only the hosted page has (consent, terms): the request in the query, the secret in the fragment.
+fn assert_handoff_redirect(loc: &str, client: &str) {
+    assert!(loc.starts_with("/sign-in/sso?"), "{loc}");
+    assert!(loc.contains(&format!("client_id={client}")), "{loc}");
+    assert!(loc.contains("#h="), "{loc}");
+    let (before, secret) = loc.split_once("#h=").expect("a fragment");
+    assert!(
+        !before.contains("code=") && !before.contains(secret),
+        "{loc}"
+    );
+    assert_eq!(secret.len(), 43, "{loc}");
+}
+
+/// `(secret, cookie pair)` of a callback answer that handed the person off: the secret from the
+/// fragment, the browser token from the `HttpOnly` cookie.
+fn handoff_of(res: &TestResponse) -> (String, String) {
+    let loc = location(res);
+    let secret = loc
+        .split_once("#h=")
+        .expect("a handoff fragment")
+        .1
+        .to_string();
+    let cookie = res
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("lullaby_sso_handoff="))
+        .expect("the handoff cookie")
+        .to_string();
+    for flag in ["HttpOnly", "SameSite=Lax", "Path=/sso/", "Max-Age=60"] {
+        assert!(cookie.contains(flag), "{flag} in {cookie}");
+    }
+    let pair = cookie.split(';').next().expect("a pair").to_string();
+    (secret, pair)
+}
+
+/// `POST /oauth/authorize` the way the hosted page sends it, with the handoff's access token.
+async fn page_authorize(env: &Env, token: &str, client: &str, scope: &str) -> TestResponse {
+    let body = [
+        ("client_id", client),
+        ("redirect_uri", REDIRECT),
+        ("scope", scope),
+        ("response_type", "code"),
+        ("state", "app-state"),
+        ("nonce", "app-nonce"),
+        ("code_challenge", CHALLENGE),
+        ("code_challenge_method", "S256"),
+    ]
+    .iter()
+    .map(|(k, v)| format!("{k}={}", urlencoding::encode(v)))
+    .collect::<Vec<_>>()
+    .join("&");
+    send(
+        &env.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/oauth/authorize")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("x-real-ip", random_ip())
+            .body(Body::from(body))
+            .expect("valid request"),
+    )
+    .await
+}
+
+/// Make `client` ask for the terms; the caller restores the returned row.
+async fn require_terms(env: &Env, client: &str) -> lullaby_common::SignInExperience {
+    let store = env.state.storage.sign_in_experience();
+    let original = store.get().await.expect("row");
+    let mut changed = original.clone();
+    changed.sign_up.require_terms = vec![client.to_string()];
+    store.update(&changed, None).await.expect("update row");
+    original
+}
+
+fn app_request() -> Value {
+    json!({
+        "scope": "openid", "state": "app-state", "nonce": "app-nonce",
+        "code_challenge": CHALLENGE, "code_challenge_method": "S256",
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_social_sign_in_that_needs_consent_continues_on_the_hosted_consent_step() {
+    use base64::Engine as _;
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid", "profile"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+    let (verifier, challenge) = crate::handlers::sso_binding_tests::pkce();
+    let mut request = app_request();
+    request["code_challenge"] = json!(challenge);
+
+    // The callback sends no code to the app: a handoff for the hosted page and its cookie.
+    let res = callback_with(&env, &client, request, &mail, &sub).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    assert_handoff_redirect(&location(&res), &client);
+    assert!(!location(&res).contains("code="), "{}", location(&res));
+    let (secret, cookie) = handoff_of(&res);
+    let user = env.created(&mail).await;
+
+    // The page takes it: an access token and no refresh token, for an `sp` handoff.
+    let taken = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.text());
+    let body = taken.json();
+    assert_eq!(body["initiated"], "sp", "{body}");
+    assert!(body.get("refresh_token").is_none(), "{body}");
+    assert_eq!(body["account"]["org_name"], "", "{body}");
+    let token = body["access_token"].as_str().expect("a token").to_string();
+
+    // Spent on `POST /oauth/authorize`: consent is still owed, and nothing was issued.
+    let res = page_authorize(&env, &token, &client, "openid").await;
+    assert_eq!(res.json()["error"], "consent_required", "{}", res.text());
+
+    // The person allows it; the app gets a code that carries its request.
+    let res = authed(
+        &env.app,
+        Method::POST,
+        "/authorize/consent",
+        &token,
+        Some(&json!({
+            "client_id": client, "scope": "openid", "redirect_uri": REDIRECT,
+            "state": "app-state", "nonce": "app-nonce", "response_type": "code",
+            "code_challenge": challenge, "code_challenge_method": "S256",
+            "consent": "allow",
+        })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let to = res.json()["redirect_uri"]
+        .as_str()
+        .expect("a redirect")
+        .to_string();
+    assert!(to.starts_with(&format!("{REDIRECT}?code=")), "{to}");
+    assert!(to.ends_with("&state=app-state"), "{to}");
+    let code = to
+        .trim_start_matches(&format!("{REDIRECT}?code="))
+        .split('&')
+        .next()
+        .expect("code")
+        .to_string();
+    let stored = env
+        .state
+        .storage
+        .codes()
+        .get(&code)
+        .await
+        .unwrap()
+        .expect("code");
+    assert_eq!(stored.user_id, user.id);
+    assert_eq!(stored.nonce.as_deref(), Some("app-nonce"));
+    assert_eq!(stored.code_challenge.as_deref(), Some(challenge.as_str()));
+
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri={}&client_id={client}&code_verifier={verifier}",
+        urlencoding::encode(REDIRECT),
+    );
+    let res = send(
+        &env.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("valid request"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let id_token = res.json()["id_token"]
+        .as_str()
+        .expect("an ID token")
+        .to_string();
+    let claims: Value = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(id_token.split('.').nth(1).expect("a JWT"))
+            .expect("base64"),
+    )
+    .expect("claims");
+    assert_eq!(claims["nonce"], "app-nonce", "{claims}");
+    assert!(
+        claims["aud"] == json!(client) || claims["aud"] == json!([client]),
+        "{claims}"
+    );
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_social_handoff_is_taken_once_with_its_cookie_and_only_to_authorize() {
+    let Some(env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+    let handoff = || async {
+        let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+        assert_handoff_redirect(&location(&res), &client);
+        handoff_of(&res)
+    };
+
+    // Twice: the second take finds nothing.
+    let (secret, cookie) = handoff().await;
+    let first = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let second = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(
+        second.json()["error"],
+        "invalid_handoff",
+        "{}",
+        second.text()
+    );
+
+    // Without the cookie, or with another browser's: refused, and the handoff is spent.
+    let (secret, cookie) = handoff().await;
+    let bare = send(&env.app, handoff_request(&secret, "authorize", None)).await;
+    assert_eq!(bare.json()["error"], "invalid_handoff", "{}", bare.text());
+    let retry = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(retry.json()["error"], "invalid_handoff", "{}", retry.text());
+    let (secret, _) = handoff().await;
+    let other = send(
+        &env.app,
+        handoff_request(
+            &secret,
+            "authorize",
+            Some("lullaby_sso_handoff=not-the-token"),
+        ),
+    )
+    .await;
+    assert_eq!(other.json()["error"], "invalid_handoff", "{}", other.text());
+
+    // Expired: not taken.
+    let (secret, cookie) = handoff().await;
+    let pool = sqlx::PgPool::connect(&test_database_url().expect("database url"))
+        .await
+        .expect("connect");
+    sqlx::query(
+        "UPDATE sso_handoffs SET expires_at = NOW() - INTERVAL '1 second' WHERE handoff_hash = $1",
+    )
+    .bind(crate::handlers::sso_flow::handoff_hash(&secret))
+    .execute(&pool)
+    .await
+    .expect("expire");
+    let late = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(late.json()["error"], "invalid_handoff", "{}", late.text());
+
+    // This handoff has no organization: it never becomes a hosted web session (no refresh token
+    // is ever handed out), and the ask spends it.
+    let (secret, cookie) = handoff().await;
+    let res = send(
+        &env.app,
+        handoff_request(&secret, "web_session", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(res.json()["error"], "invalid_handoff", "{}", res.text());
+    assert!(!res.text().contains("refresh_token"), "{}", res.text());
+    let again = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(again.json()["error"], "invalid_handoff", "{}", again.text());
+
+    // `auto` would choose a web session for a handoff with no request id; here it is refused.
+    let (secret, cookie) = handoff().await;
+    let res = post_handoff_auto(&env.app, &secret, None, Some(&cookie)).await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text());
+    assert_eq!(res.json()["error"], "invalid_handoff", "{}", res.text());
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_owes_the_apps_terms_is_handed_off_to_the_terms_step() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+
+    // Consent already given, terms owed: the same handoff, and `/oauth/authorize` answers
+    // `terms_required` until they are accepted.
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    assert_handoff_redirect(&location(&res), &client);
+    let user = env.created(&mail).await;
+    env.state
+        .storage
+        .consent()
+        .grant(&lullaby_common::UserConsent {
+            user_id: user.id,
+            client_id: client.clone(),
+            scopes: vec!["openid".to_string()],
+            granted_at: Utc::now(),
+        })
+        .await
+        .expect("grant");
+    let original = require_terms(&env, &client).await;
+
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    assert_handoff_redirect(&location(&res), &client);
+    assert!(!location(&res).contains("code="), "{}", location(&res));
+    let (secret, cookie) = handoff_of(&res);
+    let taken = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.text());
+    let token = taken.json()["access_token"]
+        .as_str()
+        .expect("a token")
+        .to_string();
+    let res = page_authorize(&env, &token, &client, "openid").await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text());
+    assert_eq!(res.json()["error"], "terms_required", "{}", res.text());
+
+    // Accepted: the app gets its code.
+    let res = authed(
+        &env.app,
+        Method::POST,
+        "/account/consents",
+        &token,
+        Some(&json!({"purpose": "account", "channel": "web"})),
+    )
+    .await;
+    assert!(res.status.is_success(), "{}: {}", res.status, res.text());
+    let res = page_authorize(&env, &token, &client, "openid").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert!(res.json()["redirect_uri"]
+        .as_str()
+        .unwrap()
+        .contains("code="));
+
+    let _ = env
+        .state
+        .storage
+        .sign_in_experience()
+        .update(&original, None)
+        .await;
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_social_handoff_is_not_honoured_for_an_account_suspended_after_the_callback() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    let (secret, cookie) = handoff_of(&res);
+    let user = env.created(&mail).await;
+
+    set_status(&env, user.id, lullaby_common::UserStatus::Suspended).await;
+    let taken = send(
+        &env.app,
+        handoff_request(&secret, "authorize", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST, "{}", taken.text());
+    assert_eq!(taken.json()["error"], "invalid_handoff", "{}", taken.text());
+    assert!(!taken.text().contains("access_token"), "{}", taken.text());
+
+    // A suspended account gets no handoff at the callback either.
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    assert!(
+        location(&res).starts_with(&format!("{REDIRECT}?error=access_denied")),
+        "{}",
+        location(&res)
+    );
+    assert!(res.headers.get(header::SET_COOKIE).is_none());
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_already_consented_third_party_app_still_gets_its_code_straight_from_the_callback() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    assert_handoff_redirect(&location(&res), &client);
+    let user = env.created(&mail).await;
+    env.state
+        .storage
+        .consent()
+        .grant(&lullaby_common::UserConsent {
+            user_id: user.id,
+            client_id: client.clone(),
+            scopes: vec!["openid".to_string()],
+            granted_at: Utc::now(),
+        })
+        .await
+        .expect("grant");
+    let res = callback_with(&env, &client, app_request(), &mail, &sub).await;
+    assert!(
+        location(&res).starts_with(&format!("{REDIRECT}?code=")),
+        "{}",
+        location(&res)
+    );
+    assert!(res.headers.get(header::SET_COOKIE).is_none());
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its_request() {
     let Some(mut env) = env(SocialProvider::Google).await else {
@@ -1477,14 +1913,13 @@ async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its
     });
 
     // Not consented yet: the sign-in is verified, but no code goes to the app. The browser is
-    // sent to the hosted sign-in page with the request, whose consent step runs.
+    // handed to the hosted page with the sign-in (a one-time handoff), which runs the consent
+    // step with the app's request.
     let res = callback_with(&env, &client, request.clone(), &mail, &sub).await;
     assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
     let loc = location(&res);
-    assert!(loc.starts_with("/universal-login?"), "{loc}");
-    assert!(!loc.contains("code="), "{loc}");
+    assert_handoff_redirect(&loc, &client);
     for part in [
-        format!("client_id={client}"),
         "scope=openid".to_string(),
         format!("code_challenge={CHALLENGE}"),
         "nonce=app-nonce".to_string(),
@@ -1508,11 +1943,7 @@ async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its
         .await
         .expect("grant");
     let res = callback_with(&env, &client, request.clone(), &mail, &sub).await;
-    assert!(
-        location(&res).starts_with("/universal-login?"),
-        "{}",
-        location(&res)
-    );
+    assert_handoff_redirect(&location(&res), &client);
 
     // Consent granted: the code goes to the app with its state, PKCE challenge and nonce, and the
     // exchange puts the nonce in the ID token.
@@ -1548,11 +1979,7 @@ async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its
     let mut again = request.clone();
     again["prompt"] = json!("consent");
     let res = callback_with(&env, &client, again, &mail, &sub).await;
-    assert!(
-        location(&res).starts_with("/universal-login?"),
-        "{}",
-        location(&res)
-    );
+    assert_handoff_redirect(&location(&res), &client);
     let _ = env.state.storage.clients().delete(&client).await;
     env.cleanup().await;
 }

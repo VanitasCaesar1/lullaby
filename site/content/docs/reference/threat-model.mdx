@@ -181,8 +181,6 @@ Other redirect parameters (for example a post-sign-in `redirect`) were not trace
 These were found or confirmed in a security review in December 2026. They are open on `main` unless the text says
 they are being fixed.
 
-- **Consent for upstream sign-in.** Social and upstream browser sign-in for third-party apps does not show the consent
-  screen.
 - **XXE.** Not verified, as noted above.
 - **`rsa` timing advisory (RUSTSEC-2023-0071).** Waived in `.cargo/audit.toml`: the `rsa` crate is used only to sign
   RS256 access tokens with a local key, and the attack needs an oracle that decrypts attacker-chosen ciphertexts, which

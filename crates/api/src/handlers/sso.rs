@@ -2237,7 +2237,7 @@ pub(super) async fn record_sso_sign_in(
 /// The cookie that ties the handoff to the browser the callback answered.
 pub(super) const HANDOFF_COOKIE: &str = "lullaby_sso_handoff";
 /// The hosted page that picks the handoff up (`SsoFinish`); the secret rides in the fragment.
-const HANDOFF_PAGE: &str = "/sign-in/sso";
+pub(super) const HANDOFF_PAGE: &str = "/sign-in/sso";
 
 /// `Set-Cookie` of the handoff's browser token: `HttpOnly`, for the handoff route only, and as
 /// short as the handoff. `Lax` is enough: the page is a same-site navigation and its `fetch`

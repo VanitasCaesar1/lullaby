@@ -36,9 +36,12 @@ An app starts `GET /social/google/authorize`, `/social/apple/authorize` or `/ups
   provider. Without `scope` the app asks for `openid profile email offline_access`, limited to what the client is
   registered for.
 - A first-party client gets its code as soon as the provider has verified the person.
-- A third-party client gets a code only for scopes the person has already granted it. Otherwise the browser is sent to
-  the hosted sign-in page with the request, where the person signs in with a method that page offers and answers the
-  consent screen; the next social sign-in then completes without asking. `prompt=consent` asks again.
+- A third-party client gets a code only for scopes the person has already granted it. Otherwise the sign-in
+  continues on the hosted page, as does the terms step for a person who owes the app's terms. The callback hands the
+  verified sign-in over (a one-time handoff, bound to the browser by a cookie and valid for 60 seconds, the same one
+  single sign-in uses) and sends the browser to `/sign-in/sso` with the app's request, so the person does not sign in
+  again; the page then shows the consent or terms screen. The next social sign-in completes without asking.
+  `prompt=consent` asks again.
 - The code carries the app's `code_challenge` and `nonce`, so the `id_token` from `POST /token` has the nonce.
 
 ## What the identifier step offers

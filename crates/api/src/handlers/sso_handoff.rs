@@ -23,6 +23,11 @@
 //!   either side has none, and `409 handoff_other_tab` (the handoff spent) when both are set and
 //!   differ. A cookie mismatch is `invalid_handoff` first, so the other-tab answer is only ever
 //!   given to the browser that holds the cookie.
+//! - A handoff whose session names no organization is a browser social or upstream sign-in
+//!   (`social::hand_off_to_hosted_page`) that owes the app's consent or terms. It can only be
+//!   spent as `use = "authorize"` (initiated `sp`): no refresh token exists for its session, and
+//!   `web_session` or an `auto` that would choose it is refused, spending the handoff. Its answer
+//!   `org_name` is empty.
 //! - Anything wrong is `400 invalid_handoff`, whatever the cause, so the page learns nothing it
 //!   could use against a guess.
 
@@ -81,6 +86,8 @@ pub struct HandoffResponse {
 pub struct HandoffAccount {
     /// `a***@acme.example`: enough to recognise, not enough to learn an address.
     pub email_masked: String,
+    /// The organization whose IdP signed the person in; empty for a social or upstream sign-in
+    /// handed over for the app's consent or terms.
     pub org_name: String,
 }
 
@@ -204,6 +211,11 @@ async fn consume(
         return Err(invalid());
     }
 
+    // The session the handoff points at. One without an organization came from a browser social
+    // or upstream sign-in: it is spent only as `authorize`.
+    let session = storage.sessions().get(handoff.session_id).await?;
+    let org_bound = session.as_ref().is_some_and(|s| s.sso_org_id.is_some());
+
     let use_ = match requested {
         Requested::Use(use_) => use_,
         Requested::Auto => {
@@ -224,6 +236,12 @@ async fn consume(
         }
     };
 
+    if !org_bound && use_ != Use::Authorize {
+        tx.commit().await.map_err(ApiError::internal_from)?;
+        tracing::warn!(session_id = %handoff.session_id, "Handoff without an organization asked for a web session");
+        return Err(invalid());
+    }
+
     let (session, refresh_token) = match use_ {
         Use::WebSession => {
             let refresh_token = state.jwt_service.create_refresh_token();
@@ -237,7 +255,7 @@ async fn consume(
                 .await?;
             (rotated, Some(refresh_token))
         }
-        Use::Authorize => (storage.sessions().get(handoff.session_id).await?, None),
+        Use::Authorize => (session, None),
     };
     tx.commit().await.map_err(ApiError::internal_from)?;
 
@@ -287,10 +305,10 @@ async fn consume(
             .organizations()
             .get_organization(org_id)
             .await?
-            .map(|org| org.name),
-        None => None,
-    }
-    .ok_or_else(invalid)?;
+            .map(|org| org.name)
+            .ok_or_else(invalid)?,
+        None => String::new(),
+    };
     let replaces_other_account = crate::web_session::live_browser_user(state, headers)
         .await
         .is_some_and(|other| other != user.id);

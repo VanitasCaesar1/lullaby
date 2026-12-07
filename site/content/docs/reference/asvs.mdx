@@ -43,7 +43,7 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V7 Session management | 18 | 11 | 2 | 5 | 0 | 0 |
 | V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
 | V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
-| V10 OAuth and OIDC | 29 | 19 | 3 | 5 | 0 | 2 |
+| V10 OAuth and OIDC | 29 | 20 | 3 | 4 | 0 | 2 |
 | V11 Cryptography | 14 | 4 | 2 | 6 | 1 | 1 |
 | V12 Secure communication | 9 | 1 | 0 | 6 | 0 | 2 |
 | V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
@@ -51,10 +51,10 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **116** | **38** | **59** | **8** | **32** |
+| **All** | **253** | **117** | **38** | **58** | **8** | **32** |
 
 
-Of the 221 requirements that apply, 52.5 percent are met. Counting met, untested rows as well, 69.7 percent have a control in place.
+Of the 221 requirements that apply, 52.9 percent are met. Counting met, untested rows as well, 70.1 percent have a control in place.
 
 ## Known gaps
 
@@ -62,7 +62,6 @@ These come from the December 2026 security review. Each is a gap or a partial co
 
 | Area | Requirements | What is missing |
 |---|---|---|
-| Consent for social and upstream sign-in | 10.7.1 | Browser sign-in through a social or upstream provider for a third-party app does not show the consent page. |
 | Default password policy | 6.2.5, 6.2.9 | The default policy requires an uppercase letter, a lowercase letter and a digit, and it counts bytes, not characters, against the length limits. |
 | Audit chain | 16.4.2 | Each audit row hashes the one before it with plain SHA-256 and no key, so someone who can write the database can recompute the chain. |
 
@@ -299,7 +298,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **10.5.5** (L2) Back-channel logout tokens are validated | N/A: Lullaby does not receive OIDC back-channel logout | none | N/A |
 | **10.6.1** (L2) Only `code` style response modes | `response_type` other than `code` is refused in `handlers/authorize.rs`; discovery lists only `code` and `query` (`crates/common/src/oidc.rs`) | none | met, untested |
 | **10.6.2** (L2) Forced logout is mitigated | `GET /oauth/end-session` revokes the browser session only with the `__Host-` cookie (`SameSite=Strict`) and the session named by a verified `id_token_hint`; no confirmation page | `handlers/end_session_tests.rs::end_session_signs_out_and_redirects_only_to_a_registered_uri` | partial |
-| **10.7.1** (L2) The user consents to each authorization | The hosted consent page runs for third-party clients; browser sign-in through social and upstream providers for third-party apps skips it | `e2e/consent.spec.ts::a third-party app asks for consent, and Allow returns the person to it` | partial |
+| **10.7.1** (L2) The user consents to each authorization | The hosted consent page runs for third-party clients; a browser sign-in through a social or upstream provider is handed to it through the SSO handoff, and the app gets no code before the person allows | `handlers/social_tests.rs::a_social_sign_in_that_needs_consent_continues_on_the_hosted_consent_step`<br />`handlers/social_tests.rs::a_social_handoff_is_taken_once_with_its_cookie_and_only_to_authorize`<br />`e2e/consent.spec.ts::a third-party app asks for consent, and Allow returns the person to it`<br />`e2e/social-handoff.spec.ts::a person who owes consent lands on the consent step and the app gets its code` | met |
 | **10.7.2** (L2) The consent prompt is clear | The page names the app and lists what it can do | `e2e/consent.spec.ts::a third-party app asks for consent, and Allow returns the person to it` | met |
 | **10.7.3** (L2) Users can review and revoke consents | `/apps` lists and withdraws; withdrawing refuses the app's tokens at once | `handlers/revoke_tests.rs::withdrawing_an_apps_access_refuses_its_access_tokens_at_once` | met |
 
