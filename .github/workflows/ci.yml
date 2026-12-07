@@ -264,7 +264,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Only builds the cargo-audit tool, which may need a newer Rust than the project's 1.95.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master: installs the `toolchain` input
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # master: installs the `toolchain` input
         with:
           toolchain: stable
       # rust-cache also caches ~/.cargo/bin, so cargo-audit is reinstalled only on a miss
