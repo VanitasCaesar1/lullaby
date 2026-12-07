@@ -21,7 +21,8 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-rsa = { version = "0.9", features = ["std"] }
+rsa = { workspace = true }
+getrandom = { workspace = true }
 samael = { workspace = true }
 # Organization domain verification (domain_verification.rs): DNS probe, IDNA, public suffixes.
 hickory-resolver = { workspace = true }
@@ -58,6 +59,9 @@ flate2 = "1"
 openidconnect = { version = "4.0.1", default-features = false, features = ["reqwest", "rustls-tls", "accept-string-booleans"] }
 
 [dev-dependencies]
+# rsa 0.9 (already in the lockfile through jsonwebtoken and openidconnect): the compatibility test makes a key
+# with the release stored keys came from. Remove when 0.9 leaves the dependency tree.
+rsa_09 = { package = "rsa", version = "0.9" }
 proptest = "1.5"
 # Local stand-ins for the SMS and email providers' HTTP APIs (already a workspace dependency).
 axum = { workspace = true }

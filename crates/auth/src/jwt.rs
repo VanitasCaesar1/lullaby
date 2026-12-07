@@ -1214,14 +1214,14 @@ mod tests {
         static KEY: OnceLock<(String, String, String)> = OnceLock::new();
         let (pem, n, e) = KEY.get_or_init(|| {
             use base64::Engine;
-            let key = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+            let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
             let b64 = |b: Vec<u8>| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
             (
                 key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
                     .unwrap()
                     .to_string(),
-                b64(key.n().to_bytes_be()),
-                b64(key.e().to_bytes_be()),
+                b64(key.n().as_ref().to_be_bytes_trimmed_vartime().to_vec()),
+                b64(key.e().to_be_bytes_trimmed_vartime().to_vec()),
             )
         });
         let mut svc = test_jwt_service();
