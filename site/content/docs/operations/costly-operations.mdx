@@ -1,0 +1,107 @@
+---
+title: "Costly operations"
+description: "The operations that take time, memory, outbound calls or money, what bounds each one, and what to set in front of Lullaby."
+---
+
+Most requests to Lullaby are a few database reads. Some cost far more: a password hash, a call to another service, an
+SMS that someone pays for, an export of many rows. This page lists them, says what bounds each one, and says how a
+response stays inside a client's timeout. It is the list OWASP ASVS 5.0 requirement 15.1.3 asks for
+([ASVS control map](../reference/asvs.mdx)).
+
+The values below are constants in the code unless a configuration key is named. The file and constant are given so a
+reviewer can check them.
+
+## Every request
+
+| Bound | Value | Where |
+|---|---|---|
+| Body size, ordinary route | 64 KiB, `server.max_body_bytes` | `crates/api/src/request_limits.rs` |
+| Body size, larger routes | SAML response 776 KiB, SAML configuration 2 MiB + 16 KiB, brand assets 1 MiB, branding 1 MiB, SCIM 512 KiB, `/internal/*` 256 KiB | `request_limits.rs` |
+| Time to the response head | 30 s, `server.request_timeout_secs`; answered `408 request_timeout` | `request_limits.rs` |
+| Database connections | 20, waiting at most 5 s for one | `[database]` in `crates/common/src/config.rs` |
+| Cache calls | 3 s to connect, 3 s per response | `crates/storage/src/cache.rs` |
+
+A body over its limit is refused with `413 payload_too_large` before the handler runs. The timeout covers a slow upload
+too; a streamed response body is not cut once its head is sent. Details and the error bodies:
+[Request limits](./rate-limiting.mdx#request-limits).
+
+## Before sign-in
+
+These run for someone who isn't signed in, so they're where an attacker spends least to cost the server most.
+
+| Operation | Triggered by | Cost | What bounds it |
+|---|---|---|---|
+| Password hash and check (Argon2id) | Sign-in, sign-up, password reset and change, re-authentication | CPU and about 19 MiB per run (m=19,456 KiB, t=2, p=1) | A semaphore with one permit per CPU (at least 2) for every Argon2 run (`HASH_PERMITS`, `crates/auth/src/password.rs`); passwords over 1,024 bytes are refused before hashing; a stored hash with a cost over m=65,536 KiB, t=10 or p=8 is treated as a wrong password with no work; the `auth` tier (10 a minute per address); lockouts and credential-stuffing delays ([Protection](./protection.mdx)) |
+| Backup code check | Sign-in with a backup code | One Argon2 run, whatever the number of codes left | The same semaphore and stored-cost ceiling; codes over 64 bytes are refused (`crates/auth/src/totp.rs`) |
+| Breached-password check | Every new password; sign-in | One outbound call to the range API | 3 s timeout (800 ms at sign-in), 1 MiB response ceiling, 24-hour cache of 10,000 prefixes, sign-in results kept 7 days. A failed call allows the password and logs a warning (`crates/auth/src/breach.rs`, `crates/api/src/handlers/sign_in_breach.rs`) |
+| Common-password check | Every new password | One lookup | The 3,000-word list is compiled into the binary and loaded once (`crates/common/src/password_policy.rs`) |
+| SAML response check | `POST /sso/saml/:org_slug/acs` | XML parsing and signature checks in C, off the async threads | The response is at most 256 KiB before decoding, encrypted parts at most 256 KiB; the `sso` tier (120 a minute per address) and 1,200 a minute per organization; at most 20,000 pending sign-ins per 10 minutes (`crates/auth/src/saml.rs`, `crates/api/src/handlers/sso_capacity.rs`) |
+| SAML single logout | The SLO routes | As above | Requests at most 32 KiB, 16 session indexes, 300 a minute per organization (`crates/auth/src/saml_slo.rs`) |
+| Upstream OpenID Connect and social sign-in | `/sso/:slug/*` and the callbacks | Outbound calls for discovery, keys and the token | 5 s timeout, 1 MiB response ceiling, no redirects; discovery and keys cached for an hour; an unknown key refetches at most once a minute (`crates/auth/src/upstream_oidc.rs`) |
+| Captcha check | The routes that ask for one | One outbound call | 3 s timeout, 64 KiB response ceiling; fails closed (`crates/auth/src/captcha.rs`) |
+| SMS code | Phone sign-in and sign-up, reset, recovery, phone change, merge, step-up, account deletion | Money | Allowed countries and blocked prefixes, then the hourly ceiling (`[sms] hourly_ceiling`, default 2,000) and per-country limits, 10 a number per 5 minutes, the `otp` tier (5 a minute per address). With the cache down, sends are refused unless `[sms] fail_open_when_cache_down` is set ([Limit SMS destinations](./messaging.mdx#limit-sms-destinations)) |
+| Email code or link | Magic links, re-authentication, merge, invitations, setup links | A provider call | Limits per flow, for example 5 magic links an hour per address; 10 s send timeout; magic links are sent outside the request (`crates/auth/src/email.rs`) |
+| Passkey sign-in | The passkey routes | Signature checks | Challenges live in the cache for 5 minutes; the `auth` tier |
+
+## Signed in, console and integrations
+
+| Operation | Triggered by | Cost | What bounds it |
+|---|---|---|---|
+| User export (CSV) | `GET /admin/users/export` | Many rows | Streamed in pages of 500, at most 250,000 rows (`crates/api/src/handlers/admin_users.rs`) |
+| Audit export | `/admin/audit/export`, `/admin/audit/export/v2`, `/organizations/:org_id/audit/export` | Up to 10,000 events, built in memory | At most 10,000 events a request; the newer exports return a cursor for the next page (`crates/storage/src/audit.rs`) |
+| Audit chain check | `/admin/audit/verify` | Reads the chain in batches of 1,000 | At most 2,000,000 rows. A long chain can outlast the request timeout (below) |
+| Personal data export | `GET /account/export` | The person's sessions, tokens and 100 most recent sign-ins | Signed in as that person only |
+| Signing key rotation | `/admin/signing-keys/rotate` | RSA-2048 key generation | Owner role, a fresh step-up proof, 30 a minute; one rotation at a time (`409 rotation_in_progress`) ([Key rotation](./key-rotation.mdx)) |
+| SAML service-provider keys | SAML setup | RSA-3072 key generation, up to about 2 s | At most 2 at once, 5 an hour per organization (`crates/api/src/saml_keys.rs`) |
+| SAML metadata fetch | Configuring SAML, refreshing metadata | One outbound call | 10 s timeout including DNS, 1 MiB ceiling, public addresses only, no redirects; one refresh per 30 s per organization; 100 fetches a day per setup link (`crates/auth/src/saml.rs`) |
+| Domain verification | Verifying an organization's domain | DNS and HTTP lookups | 5 s per lookup, 3 tries, 10 s for HTTP, 4 KiB read; one check per 30 s |
+| Webhook test send | The webhook test button | One outbound call inside the request | 10 s timeout; 20 actions an hour per organization |
+| SCIM | `/scim/v2/*` | Directory writes | 10,000 members and 256 KiB per group document, 64 KiB per user document, 1,000 PATCH operations, filters up to 2,000 characters, at most 200 results a page, no bulk; 600 a minute per token and 1,200 per directory; 20 failed tokens a minute lock the address out for 10 minutes |
+| Lists | Console and account lists | Rows | Each list has a maximum page size, from 100 to 500 |
+
+## Background work
+
+Background jobs run outside any request, so their cost never reaches a client's timeout. Each one takes a bounded batch
+per pass.
+
+| Job | Schedule | Batch | Outbound timeout |
+|---|---|---|---|
+| Webhook delivery | Every 2 s, at once again while batches come back full | 25 deliveries, 10 per organization per pass | 10 s per attempt; 7 attempts over about 33 hours; a hook is suspended after 50 failures in a row |
+| Log streams | Every 2 s | 100 events | 10 s |
+| SCIM group recompute | Every 10 s, and once a day | 100 | — |
+| Retention | Every `retention.cleanup_interval_hours` (default 24) | 200 erasures, 5,000 pruned rows | — |
+| Recovery holds | Every 5 minutes | 50 | — |
+| OpenFGA sync | Every 2 s, and once a day | — | 5 s |
+| Signing key promotion | Every minute | — | — |
+
+## Inside a client's timeout
+
+A request has 30 seconds to produce its response head (`server.request_timeout_secs`); past that it is answered `408`.
+Every outbound call made during a request has a shorter timeout of its own (3 to 10 seconds, above), so one slow
+service ends that call, not the request. Calls that don't need to finish first, such as sending a magic link or
+delivering a webhook, run outside the request.
+
+Set the timeouts in front of Lullaby to match:
+
+- **Reverse proxy, idle timeout to Lullaby:** more than `server.request_timeout_secs`, so the client gets Lullaby's
+  `408` with its error body instead of the proxy's `504`.
+- **Reverse proxy, header read timeout:** set one (for example 10 s). Lullaby's server has none, so a client that sends
+  headers slowly is stopped only by the proxy ([Request limits](./rate-limiting.mdx#request-limits)).
+- **Apps and SDKs calling Lullaby:** a timeout of at least `server.request_timeout_secs`, longer for
+  `/admin/users/export`, which streams.
+
+## Known gaps
+
+These are open. Plan around them until they close.
+
+- **Signed-in routes have no rate limit.** The account routes (`/profile`, `/account/*`, `/authorize/consent` and the
+  rest behind the sign-in check) are limited only by the token their caller holds. Console routes are limited (30 a
+  minute). Limit by token or address at the proxy if a signed-in client could flood them.
+- **The audit chain check can outlast the request timeout.** On a long chain, `/admin/audit/verify` is answered `408`.
+- **The older audit export builds its whole answer in memory,** up to 10,000 events. Prefer `/admin/audit/export/v2`
+  and its cursor.
+- **The database has no statement timeout.** A slow query holds its connection until the request timeout ends the
+  request. Set `statement_timeout` on the database role Lullaby uses if you want a harder limit.
+- **SAML signature checks have no concurrency cap of their own.** They run on the blocking thread pool, bounded by the
+  rate limits above.
+- **Email has no deployment-wide ceiling,** only the per-flow limits. SMS has one.

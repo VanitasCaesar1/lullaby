@@ -321,6 +321,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Added
 
+- Docs: [Costly operations](site/content/docs/operations/costly-operations.mdx) lists every operation that takes time,
+  memory, outbound calls or money, what bounds each one, how a response stays inside a client's timeout, what to set in
+  the reverse proxy, and the open gaps (ASVS 15.1.3).
 - `[server] request_timeout_secs` (default 30, 1 to 600) and `max_body_bytes` (default 65536, 1024 to 8388608), refused
   at boot when zero or out of range, and the error codes `payload_too_large` (413) and `request_timeout` (408).
 - A benchmark: `scripts/bench.sh` measures requests per second and latency for discovery, the key set, userinfo,
