@@ -508,7 +508,7 @@ async fn an_hs256_token_signed_with_the_service_secret_is_refused_and_a_refresh_
     let forged = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(crate::test_support::TEST_JWT_SECRET),
+        &jsonwebtoken::EncodingKey::from_secret(crate::test_support::TEST_JWT_SECRET).unwrap(),
     )
     .unwrap();
     let res = get_auth(&app, "/profile", &forged).await;

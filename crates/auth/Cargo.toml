@@ -59,7 +59,7 @@ flate2 = "1"
 openidconnect = { version = "4.0.1", default-features = false, features = ["reqwest", "rustls-tls", "accept-string-booleans"] }
 
 [dev-dependencies]
-# rsa 0.9 (already in the lockfile through jsonwebtoken and openidconnect): the compatibility test makes a key
+# rsa 0.9 (already in the lockfile through openidconnect): the compatibility test makes a key
 # with the release stored keys came from. Remove when 0.9 leaves the dependency tree.
 rsa_09 = { package = "rsa", version = "0.9" }
 sha2_010 = { package = "sha2", version = "0.10" } # the digest rsa 0.9 is built on
