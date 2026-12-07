@@ -44,17 +44,17 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
 | V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
 | V10 OAuth and OIDC | 29 | 20 | 3 | 4 | 0 | 2 |
-| V11 Cryptography | 14 | 4 | 2 | 6 | 1 | 1 |
+| V11 Cryptography | 14 | 5 | 2 | 6 | 0 | 1 |
 | V12 Secure communication | 9 | 1 | 0 | 6 | 0 | 2 |
 | V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
 | V14 Data protection | 9 | 3 | 1 | 5 | 0 | 0 |
 | V15 Secure coding and architecture | 13 | 6 | 2 | 3 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **121** | **38** | **55** | **7** | **32** |
+| **All** | **253** | **122** | **38** | **55** | **6** | **32** |
 
 
-Of the 221 requirements that apply, 54.8 percent are met. Counting met, untested rows as well, 71.9 percent have a control in place.
+Of the 221 requirements that apply, 55.2 percent are met. Counting met, untested rows as well, 72.4 percent have a control in place.
 
 ## Known gaps
 
@@ -74,7 +74,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 - 10.4.2: reuse of an authorization code is refused, but tokens already issued from it stay valid.
 - 11.2.3: RS256 token signing keys are RSA-2048.
 - 13.4.5: `/health/detailed` and `/version` answer without authentication.
-- 15.1.1, 15.1.2, 11.1.2: no dependency remediation policy, SBOM or cryptographic inventory.
+- 15.1.1, 15.1.2: no dependency remediation policy or SBOM.
 - 6.1.2 and 6.2.11: no list of context-specific words.
 - Several rows are `met, untested` because the handler has no test of its own: the HTTP security headers other than the CSP, the authorization code lifetime, and the breached-password check at registration and change.
 
@@ -304,15 +304,15 @@ Writing this page turned up more weak points. They are in the tables with the re
 
 | Requirement | Lullaby control | Test | Status |
 |---|---|---|---|
-| **11.1.1** (L2) A key management policy exists | Signing keys have a lifecycle (rotate, retire window, revoke) and master keys rotate (`SECRETS_MASTER_KEYS`); no page states a policy against SP 800-57 | `key_lifecycle_tests.rs::retire_window_is_the_longest_token_life_plus_fifteen_minutes` | partial |
-| **11.1.2** (L2) A cryptographic inventory is kept | None | none | gap |
+| **11.1.1** (L2) A key management policy exists | Generation, storage, rotation and destruction of every key in `reference/cryptography.mdx`; signing keys have a lifecycle (rotate, retire window, revoke) and master keys rotate (`SECRETS_MASTER_KEYS`). No cryptoperiods are set against SP 800-57 and rotation is manual (the console warns at 180 days) | `key_lifecycle_tests.rs::retire_window_is_the_longest_token_life_plus_fifteen_minutes` | partial |
+| **11.1.2** (L2) A cryptographic inventory is kept | `reference/cryptography.mdx`: every key and secret (algorithm, what it protects, source and storage, rotation and destruction), the values kept only as hashes, the algorithms accepted from others, transport, libraries and known weak points; updated with any change to them | none (documentation) | met |
 | **11.2.1** (L2) Validated cryptographic libraries are used | RustCrypto crates, `jsonwebtoken`, `webauthn-rs`, OpenSSL and `samael`; `contributing/rust-rules.mdx` forbids hand-rolled crypto | none | met, untested |
 | **11.2.2** (L2) Algorithms and keys can be swapped | Key ids on signing keys and sealed values, rotation of every sealed column, Argon2 parameters stored in the hash; token algorithms are fixed in code | `storage/tests/secrets_at_rest.rs::rotation_moves_every_row_to_the_active_key_and_status_reports_no_stragglers`<br />`key_ring_tests.rs::retired_key_token_verifies_until_verify_until` | partial |
 | **11.2.3** (L2) All primitives give 128 bits of security | Argon2id, AES-256-GCM, SHA-256 and RSA-3072 SAML keys do; RS256 token keys are RSA-2048 (`crates/auth/src/keys.rs`), about 112 bits | none | partial |
 | **11.3.1** (L1) Insecure modes and paddings are not used | No ECB; AES-GCM for data at rest; RS256 is RSASSA-PKCS1-v1_5 and SAML accepts AES-CBC assertions from IdPs, for interoperability | `auth/src/saml.rs::encryption_methods_are_exactly_aes128_gcm_aes128_cbc_and_rsa_oaep_mgf1p` | partial |
 | **11.3.2** (L1) Only approved ciphers and modes | AES-256-GCM at rest; see 11.3.1 for the SAML exception | `common/src/crypto.rs::round_trip` | partial |
 | **11.3.3** (L2) Encrypted data is authenticated | AES-256-GCM with associated data per column | `common/src/crypto.rs::wrong_aad_fails`<br />`common/src/crypto.rs::tampering_is_detected` | met |
-| **11.4.1** (L1) Only approved hash functions | SHA-256 and HMAC-SHA-256; SHA-1 only inside TOTP and the breach range protocol; SAML SHA-1 refused | `auth/src/saml.rs::verifies_a_sha256_response_and_refuses_sha1_and_unknown_requests` | met |
+| **11.4.1** (L1) Only approved hash functions | SHA-256 and HMAC-SHA-256; SHA-1 only inside TOTP, the breach range protocol and the RSA-OAEP padding of SAML encrypted assertions (no collision dependence); SAML SHA-1 signatures and digests refused | `auth/src/saml.rs::verifies_a_sha256_response_and_refuses_sha1_and_unknown_requests` | met |
 | **11.4.2** (L2) Passwords use a slow password hash | Argon2id, 19 MiB, 2 passes; stored hashes with extreme costs are refused before any work | `auth/src/password.rs::hash_uses_pinned_argon2id_params` | met |
 | **11.4.3** (L2) Hashes in signatures are collision resistant | SHA-256 in RS256 and SAML | `auth/src/saml.rs::verifies_a_sha256_response_and_refuses_sha1_and_unknown_requests` | met |
 | **11.4.4** (L2) Keys derived from passwords use key stretching | N/A: no key is derived from a password | none | N/A |
