@@ -1980,6 +1980,12 @@ async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its
     again["prompt"] = json!("consent");
     let res = callback_with(&env, &client, again, &mail, &sub).await;
     assert_handoff_redirect(&location(&res), &client);
+    // The hosted page carries `prompt=consent` on to `POST /authorize`.
+    assert!(
+        location(&res).contains("&prompt=consent"),
+        "{}",
+        location(&res)
+    );
     let _ = env.state.storage.clients().delete(&client).await;
     env.cleanup().await;
 }

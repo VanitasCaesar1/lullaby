@@ -256,6 +256,8 @@ export async function completeOAuthFlow(accessToken: string, oauth: OAuthParams)
   if (oauth.codeChallenge) params.set('code_challenge', oauth.codeChallenge)
   if (oauth.codeChallengeMethod) params.set('code_challenge_method', oauth.codeChallengeMethod)
   if (oauth.nonce) params.set('nonce', oauth.nonce)
+  // `prompt=consent` makes the server ask for consent again. `login` is already met by this sign-in.
+  if (oauth.prompt.split(/\s+/).includes('consent')) params.set('prompt', 'consent')
 
   const res = await fetch('/authorize', {
     method: 'POST',

@@ -63,6 +63,8 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 Changes to how a flow behaves, with no switch (before 1.0 they ship without one; see
 [the compatibility promise](site/content/docs/reference/compatibility.mdx)).
 
+- Apps that send `prompt=consent` now see the consent screen every time, also right after the hosted sign-in, as the
+  specification says. `POST /authorize` takes an optional `prompt` field; only `consent` acts there.
 - **SMS pumping, security:** the SMS hourly ceiling now refuses. A code send past `[sms] hourly_ceiling` (default 2000,
   the old constant) answers `429 rate_limited` with `Retry-After` on every route that sends one (phone sign-in and
   sign-up, password reset, recovery, phone change, merge, step-up and account deletion by SMS); a sign-in send used to
@@ -249,6 +251,13 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- `prompt=consent` was dropped when a signed-out browser went through the hosted sign-in (and the social or upstream
+  handoff), so a person who had consented before got a code without being asked, against OpenID Connect Core 3.1.2.1.
+  The hosted page now carries `consent` through to `POST /authorize`, which answers `consent_required` for it.
+  `login` is unchanged: the page's fresh sign-in satisfies it.
+- `prompt=consent` from a signed-in browser sent a first-party app's sign-in to the consent page, which refuses
+  first-party apps, so the person was stuck there. A first-party app has no consent screen; `prompt=consent` now has
+  nothing to ask for it and the code is issued.
 - Backup codes were stored as an unsalted SHA-256 of an 8-character code, so a copy of the database let anyone
   recover every user's codes offline with one precomputation (ASVS 6.5.2). New code sets are hashed with Argon2id
   (m=19,456 KiB, t=2, p=1) under one random salt per set, and a sign-in attempt costs one Argon2 run, behind the same
