@@ -1,5 +1,5 @@
 use lullaby_common::{Error, Result};
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::{Algorithm, Builder, Secret, Totp};
 
 /// Length of one TOTP time step, in seconds.
 const PERIOD_SECS: u64 = 30;
@@ -10,20 +10,20 @@ pub struct TotpService;
 impl TotpService {
     /// Generate a new TOTP secret for a user
     pub fn generate_secret() -> Result<String> {
-        let secret = Secret::generate_secret();
-        Ok(secret.to_encoded().to_string())
+        Ok(Secret::generate().to_base32())
     }
 
     /// Generate a QR code URL for authenticator apps
     pub fn generate_qr_uri(secret: &str, email: &str, issuer: &str) -> Result<String> {
         let totp = Self::create_totp(secret, email, issuer)?;
-        Ok(totp.get_url())
+        totp.to_url()
+            .map_err(|e| Error::Validation(format!("Failed to build otpauth URL: {}", e)))
     }
 
     /// Verify a TOTP code
     pub fn verify(secret: &str, code: &str, email: &str, issuer: &str) -> Result<bool> {
         let totp = Self::create_totp(secret, email, issuer)?;
-        Ok(totp.check_current(code).unwrap_or(false))
+        Ok(totp.check_current(code).is_some())
     }
 
     /// The time step (Unix time / 30) whose code is `code`, among the steps `verify` accepts:
@@ -58,36 +58,34 @@ impl TotpService {
         let current = now / PERIOD_SECS;
         Ok([current.saturating_sub(1), current, current + 1]
             .into_iter()
-            .find(|step| totp.check(code, step * PERIOD_SECS)))
+            .find(|step| totp.check(code, step * PERIOD_SECS).is_some()))
     }
 
     /// Generate current TOTP code (for testing)
     pub fn generate_current(secret: &str, email: &str, issuer: &str) -> Result<String> {
         let totp = Self::create_totp(secret, email, issuer)?;
-        totp.generate_current()
-            .map_err(|e| Error::Validation(format!("Failed to generate TOTP: {}", e)))
+        Ok(totp.generate_current().to_string())
     }
 
-    fn create_totp(secret: &str, email: &str, issuer: &str) -> Result<TOTP> {
+    fn create_totp(secret: &str, email: &str, issuer: &str) -> Result<Totp> {
         // Skew 1: one period before and after the current one.
         Self::build(secret, email, issuer, 1)
     }
 
-    fn build(secret: &str, email: &str, issuer: &str, skew: u8) -> Result<TOTP> {
-        let secret = Secret::Encoded(secret.to_string());
+    fn build(secret: &str, email: &str, issuer: &str, skew: u8) -> Result<Totp> {
+        let secret = Secret::try_from_base32(secret)
+            .map_err(|e| Error::Validation(format!("Invalid secret: {}", e)))?;
 
-        TOTP::new(
-            Algorithm::SHA1,
-            6, // digits
-            skew,
-            PERIOD_SECS,
-            secret
-                .to_bytes()
-                .map_err(|e| Error::Validation(format!("Invalid secret: {}", e)))?,
-            Some(issuer.to_string()),
-            email.to_string(),
-        )
-        .map_err(|e| Error::Validation(format!("Failed to create TOTP: {}", e)))
+        Builder::new()
+            .with_algorithm(Algorithm::SHA1)
+            .with_digits(6)
+            .with_skew(u16::from(skew))
+            .with_step_duration(PERIOD_SECS)
+            .with_secret(secret)
+            .with_issuer(Some(issuer))
+            .with_account_name(email)
+            .build()
+            .map_err(|e| Error::Validation(format!("Failed to create TOTP: {}", e)))
     }
 }
 
@@ -266,12 +264,32 @@ mod tests {
     }
 
     #[test]
+    fn known_answers_pin_codes_secrets_and_url() {
+        // RFC 6238 Appendix B secret "12345678901234567890", SHA-1, 6 digits.
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let totp = TotpService::build(secret, "a@example.com", "Lullaby", 0).unwrap();
+        assert_eq!(totp.generate(59).to_string(), "287082");
+        assert_eq!(totp.generate(1_111_111_109).to_string(), "081804");
+        assert_eq!(
+            TotpService::generate_qr_uri(secret, "a@example.com", "Lullaby").unwrap(),
+            "otpauth://totp/Lullaby:a%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Lullaby"
+        );
+        // Generated secrets: 160 bits, unpadded upper-case base32 (32 characters).
+        let generated = TotpService::generate_secret().unwrap();
+        assert_eq!(generated.len(), 32);
+        assert!(generated
+            .bytes()
+            .all(|b| matches!(b, b'A'..=b'Z' | b'2'..=b'7')));
+    }
+
+    #[test]
     fn matching_step_names_the_step_of_the_code() {
         let secret = TotpService::generate_secret().unwrap();
         let step = 58_000_000_u64;
         let code = TotpService::build(&secret, "a@example.com", "Lullaby", 0)
             .unwrap()
-            .generate(step * PERIOD_SECS);
+            .generate(step * PERIOD_SECS)
+            .to_string();
         let at = |now: u64| {
             TotpService::matching_step_at(&secret, &code, "a@example.com", "Lullaby", now).unwrap()
         };
