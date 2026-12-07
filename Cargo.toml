@@ -97,7 +97,7 @@ validator = { version = "0.20", features = ["derive"] }
 ammonia = "4.0"
 
 # Cache (Dragonfly/Redis)
-redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+redis = { version = "1", features = ["tokio-comp", "connection-manager"] }
 
 # User-Agent parsing
 woothee = "0.13"

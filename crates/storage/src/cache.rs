@@ -43,10 +43,21 @@ const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
 
 fn manager_config() -> ConnectionManagerConfig {
     ConnectionManagerConfig::new()
-        .set_connection_timeout(CONNECT_TIMEOUT)
-        .set_response_timeout(RESPONSE_TIMEOUT)
+        .set_connection_timeout(Some(CONNECT_TIMEOUT))
+        .set_response_timeout(Some(RESPONSE_TIMEOUT))
         .set_number_of_retries(2)
-        .set_max_delay(1000)
+        .set_max_delay(Duration::from_millis(1000))
+}
+
+/// `redis` 0.27 switched on TCP keepalive (the operating system's defaults) and left `TCP_NODELAY`
+/// off; 1.x turns both off unless asked, so ask for the same sockets.
+fn tcp_settings() -> redis::io::tcp::TcpSettings {
+    redis::io::tcp::TcpSettings::default().set_keepalive(socket2::TcpKeepalive::new())
+}
+
+fn open_client(url: &str) -> redis::RedisResult<redis::Client> {
+    use redis::IntoConnectionInfo;
+    redis::Client::open(url.into_connection_info()?.set_tcp_settings(tcp_settings()))
 }
 
 async fn try_connect(client: &redis::Client) -> std::result::Result<ConnectionManager, String> {
@@ -118,7 +129,7 @@ impl CacheStore {
             conn: Arc::new(RwLock::new(None)),
             default_ttl,
         };
-        let client = match redis::Client::open(url) {
+        let client = match open_client(url) {
             Ok(client) => client,
             Err(e) => {
                 tracing::error!("Invalid cache URL: {} — falling back to PostgreSQL", e);
@@ -493,5 +504,85 @@ mod tests {
         let _ = child.wait();
         assert!(up, "the background retry did not connect");
         assert!(wrote, "the reconnected store does not write");
+    }
+
+    /// Every command the store sends, against a real server (Lua script, pipelines with expiry,
+    /// MGET with missing keys, TTL and nil replies). Skipped when no `redis-server` is on PATH.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_command_round_trips_against_a_real_server() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let Ok(mut child) = std::process::Command::new("redis-server")
+            .args(["--port", &port.to_string(), "--bind", "127.0.0.1"])
+            .args(["--save", "", "--appendonly", "no"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            eprintln!("skipped: no redis-server binary on PATH");
+            return;
+        };
+        let mut store = CacheStore::connect_url(&format!("redis://127.0.0.1:{port}"), 60).await;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !store.is_available().await && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            store = CacheStore::connect_url(&format!("redis://127.0.0.1:{port}"), 60).await;
+        }
+        let outcome = async {
+            assert!(
+                store.is_available().await,
+                "no connection to the test server"
+            );
+            // plain keys: SET .. EX, nil GET, NX, EXISTS, DEL, TTL
+            assert_eq!(store.get("k").await.unwrap(), None);
+            assert!(store.set("k", "v", 30).await.unwrap());
+            assert_eq!(store.get("k").await.unwrap().as_deref(), Some("v"));
+            assert!(store.exists("k").await.unwrap());
+            assert!(!store.set_if_absent("k", "w", 30).await.unwrap());
+            assert!(store.set_if_absent("n", "w", 30).await.unwrap());
+            let ttl = store.ttl("k").await.unwrap().unwrap();
+            assert!((1..=30).contains(&ttl));
+            assert_eq!(store.ttl("missing").await.unwrap(), None);
+            assert!(store.delete("k").await.unwrap());
+            assert!(!store.delete("k").await.unwrap());
+            // counters: pipeline INCR + EXPIRE, DECRBY, MGET with a missing key
+            assert_eq!(store.incr_with_ttl("c", 40).await.unwrap(), Some(1));
+            assert_eq!(store.incr_by_with_ttl("c", 4, 40).await.unwrap(), Some(5));
+            assert!((1..=40).contains(&store.ttl("c").await.unwrap().unwrap()));
+            store.decr_by("c", 2).await.unwrap();
+            assert_eq!(store.get_count("c").await.unwrap(), Some(3));
+            assert_eq!(store.get_count("none").await.unwrap(), None);
+            assert_eq!(store.get_counts("c", "none").await.unwrap(), Some((3, 0)));
+            // the Lua script and ZCOUNT: dedupe, cap, expiry of old members
+            assert_eq!(
+                store.recent_add("r", "a", 100, 50, 2).await.unwrap(),
+                Some(1)
+            );
+            assert_eq!(
+                store.recent_add("r", "a", 101, 50, 2).await.unwrap(),
+                Some(1)
+            );
+            assert_eq!(
+                store.recent_add("r", "b", 102, 50, 2).await.unwrap(),
+                Some(2)
+            );
+            assert_eq!(
+                store.recent_add("r", "c", 103, 50, 2).await.unwrap(),
+                Some(2)
+            );
+            assert_eq!(store.recent_count("r", 110, 50).await.unwrap(), Some(2));
+            assert_eq!(store.recent_count("r", 151, 50).await.unwrap(), Some(1));
+            assert_eq!(
+                store.recent_count("nothing", 110, 50).await.unwrap(),
+                Some(0)
+            );
+        }
+        .await;
+        let _ = child.kill();
+        let _ = child.wait();
+        outcome
     }
 }

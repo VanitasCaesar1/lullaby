@@ -180,6 +180,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- `redis` 1.x (was 0.27). Connect and response timeouts, retries, the RESP2 protocol, TCP keep-alive, commands and keys
+  are the same as before; the cache behaves the same when it is down.
 - `totp-rs` 6; codes, secrets and otpauth URLs are unchanged.
 - `openidconnect` 4.1 (was 4.0.1). With it, `p256` and `p384` 0.13, `crypto-bigint` 0.5 and `curve25519-dalek` 4 leave
   the build, so their advisories (RUSTSEC-2026-0387, RUSTSEC-2026-0620) are no longer waived. `rsa` 0.9 stays only
