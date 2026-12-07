@@ -183,12 +183,14 @@ they are being fixed.
 
 - **XXE.** Not verified, as noted above.
 - **`rsa` timing advisory (RUSTSEC-2023-0071).** Lullaby's own use of `rsa` (signing-key generation, PKCS#8 storage and
-  the JWKS values) is on 0.10, which carries the fix. `rsa` 0.9 stays in `Cargo.lock` through `jsonwebtoken` 10 (it
-  signs RS256 tokens with the local key) and `openidconnect` 4 (it verifies RS256 signatures on upstream ID tokens with
-  the provider's public key), so the advisory is still waived in `.cargo/audit.toml`: the attack needs an oracle that
-  decrypts attacker-chosen ciphertexts, which this service never offers. `jsonwebtoken` 12 uses `rsa` 0.10;
-  `openidconnect` 4.1 does not yet. The waiver goes when both do. Four other advisories are waived in the same file
-  with their own reasoning.
+  the JWKS values) is on 0.10, which carries the fix, and so is `jsonwebtoken` 12, which signs RS256 tokens with the
+  local key. `rsa` 0.9 stays in `Cargo.lock` only through `openidconnect` 4, which verifies RS256 signatures on
+  upstream ID tokens with the provider's public key, so the advisory is still waived in `.cargo/audit.toml`: the attack
+  needs an oracle that decrypts attacker-chosen ciphertexts, which this service never offers. `openidconnect` 4.1 does
+  not yet use `rsa` 0.10; the waiver goes when it does. The same file waives `crypto-bigint` 0.5 (RUSTSEC-2026-0387,
+  through `p256` and `p384` 0.13) and `curve25519-dalek` 4 (RUSTSEC-2026-0620), also only through `openidconnect`
+  public-key verification; the Sign in with Apple signing key now signs on `p256` 0.14. Two other advisories are
+  waived in the same file with their own reasoning.
 - **Abuse thresholds.** The values in `crates/common/src/protection.rs` have no production traffic behind them.
 
 ## Reporting a vulnerability

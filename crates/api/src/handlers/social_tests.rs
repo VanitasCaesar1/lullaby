@@ -751,7 +751,7 @@ async fn only_rs256_tokens_are_accepted() {
     let forged = jsonwebtoken::encode(
         &header,
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(b"anything"),
+        &jsonwebtoken::EncodingKey::from_secret(b"anything").unwrap(),
     )
     .expect("encode");
     assert_refused("HS256", &env.sign_in(&forged, json!({})).await);

@@ -181,6 +181,13 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 ### Changed
 
 - `totp-rs` 6; codes, secrets and otpauth URLs are unchanged.
+- `jsonwebtoken` 12 (was 10.3). The tokens minted, and the tokens accepted or refused, are unchanged: same algorithms
+  list, required claims, leeway, issuer and audience checks. RS256 output is byte for byte what it was (a known-answer
+  test pins it against `rsa` 0.10). Our own signing (RS256 access and ID tokens, and the Sign in with Apple ES256 client
+  secret) now runs on `rsa` 0.10 and `p256` 0.14. `rsa` 0.9, `crypto-bigint` 0.5 and `curve25519-dalek` 4
+  (RUSTSEC-2023-0071, -2026-0387, -2026-0620) stay in the tree only through `openidconnect` 4, which verifies upstream
+  ID tokens with public keys. One check is stricter: a token whose `iss` or `aud` has the wrong JSON type is refused
+  instead of having that check skipped.
 - `hmac` 0.13 and `sha2`/`sha1` 0.11; no change to any MAC or hash output (webhook signatures, protection keys and
   code hashes are byte for byte what they were).
 - **Sign in with Apple, security:** the ES256 `client_secret` is signed once and reused for its five-minute life
@@ -189,8 +196,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
   (RUSTSEC-2026-0387, timing variability in its arithmetic). The waiver in `.cargo/audit.toml` now names this use.
 - Signing keys use `rsa` 0.10 (the fix for RUSTSEC-2023-0071, the Marvin timing side channel) for key generation, PKCS#8
   storage and the JWKS values. Stored keys load unchanged: the `kid`, the JWKS `n` and `e`, the PKCS#8 PEM and the
-  RS256 signatures are byte for byte what they were. `rsa` 0.9 remains in the build through `jsonwebtoken` 10 and
-  `openidconnect` 4, so the advisory stays waived until both move.
+  RS256 signatures are byte for byte what they were. `rsa` 0.9 remains in the build through `openidconnect` 4, so the
+  advisory stays waived until it moves.
 - New passwords are checked against the 3,000 most common passwords (SecLists `10k-most-common.txt`, MIT), up from
   about 100, so more passwords are refused at sign-up, password change, reset and when an administrator creates an
   account. The check is case-insensitive and needs no network. It runs only when a password is set: passwords already
