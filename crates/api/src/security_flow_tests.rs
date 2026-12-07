@@ -486,6 +486,52 @@ async fn a_tampered_access_token_is_refused_and_the_real_one_is_not() {
     delete_users(&state, &[&user]).await;
 }
 
+/// The service's own HS256 secret does not mint access tokens while signing keys are in use: a
+/// token with the real claims of a real sign-in, re-signed HS256 with `JWT_SECRET`, is a 401
+/// `invalid_access_token`. A refresh (opaque token, not a JWT) still yields an RS256 access token
+/// that the route takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_hs256_token_signed_with_the_service_secret_is_refused_and_a_refresh_still_works() {
+    use base64::Engine;
+    if test_database_url().is_none() {
+        return;
+    }
+    let _row = ROW_LOCK.read().await;
+    let state = open_state().await;
+    let app = app_for(state.clone()).await;
+    let user = register_and_sign_in(&app, &state, "hs256").await;
+
+    let b64 = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let claims: Value =
+        serde_json::from_slice(&b64.decode(user.access.split('.').nth(1).unwrap()).unwrap())
+            .unwrap();
+    let forged = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(crate::test_support::TEST_JWT_SECRET),
+    )
+    .unwrap();
+    let res = get_auth(&app, "/profile", &forged).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text());
+    assert!(
+        res.text().contains("invalid_access_token"),
+        "{}",
+        res.text()
+    );
+
+    let res = post_json(&app, "/refresh", &json!({"refresh_token": user.refresh})).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let access = res.json()["access_token"].as_str().unwrap().to_string();
+    let header: Value =
+        serde_json::from_slice(&b64.decode(access.split('.').next().unwrap()).unwrap()).unwrap();
+    assert_eq!(header["alg"], "RS256", "{header}");
+    assert_eq!(
+        get_auth(&app, "/profile", &access).await.status,
+        StatusCode::OK
+    );
+    delete_users(&state, &[&user]).await;
+}
+
 /// A refresh token is spent by use. Replaying a spent one is refused and revokes the family, so
 /// the token the legitimate holder got in exchange stops working too (theft detection).
 #[tokio::test(flavor = "multi_thread")]

@@ -63,6 +63,11 @@ How to upgrade between releases: [site/content/docs/getting-started/upgrading.md
 Changes to how a flow behaves, with no switch (before 1.0 they ship without one; see
 [the compatibility promise](site/content/docs/reference/compatibility.mdx)).
 
+- Access-token verification refuses HS256 tokens while a signing key ring is attached, which the server always does.
+  Before, a token signed HS256 with `JWT_SECRET` verified. An HS256 access token issued before the upgrade stops
+  working; it lasts at most one access TTL (15 minutes by default) and the client's next refresh (opaque refresh
+  tokens, not JWTs) returns an RS256 one. `JWT_SECRET` still loads and is ignored by the server's verifier.
+
 - The signed-in account routes (`/profile`, `/account/*`, `/authorize/consent`, the organization routes and the rest
   behind the sign-in check) answer `429 rate_limited` with `Retry-After` past 600 requests a minute per account. Before,
   they had no limit. A request with a missing or invalid token is still `401` and is not counted.
@@ -268,6 +273,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
   own code doesn't use `RawValue`; the update covers the libraries that might.
 - The token endpoint compared the PKCE challenge with ordinary string equality; it now compares in constant time,
   like every other secret comparison.
+- Anyone holding `JWT_SECRET` could mint access tokens that verified, even on a deployment that had moved to signing
+  keys. HS256 verifies only when no key ring is attached (tests and a bare service).
 - `prompt=consent` was dropped when a signed-out browser went through the hosted sign-in (and the social or upstream
   handoff), so a person who had consented before got a code without being asked, against OpenID Connect Core 3.1.2.1.
   The hosted page now carries `consent` through to `POST /authorize`, which answers `consent_required` for it.

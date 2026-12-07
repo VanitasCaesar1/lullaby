@@ -311,8 +311,8 @@ impl JwtService {
     }
 
     /// Attach the signing keys. From now on access tokens are signed RS256 by the ring's active
-    /// key, and RS256 tokens verify by `kid` over its snapshot. The HS256 secret stays for
-    /// verifying legacy HS256 tokens.
+    /// key, and RS256 tokens verify by `kid` over its snapshot. HS256 tokens are refused from
+    /// then on: the secret only serves a service without a ring.
     pub fn set_key_ring(&mut self, ring: Arc<KeyRing>) {
         self.key_ring = Some(ring);
     }
@@ -717,7 +717,8 @@ impl JwtService {
     ///   only, no fallback to another. A `kid` the snapshot does not hold is
     ///   [`Error::UnknownKid`] (`AppState::verify_bearer` reloads once and retries); a token with no
     ///   `kid`, or with no ring attached, is [`Error::InvalidToken`].
-    /// * `alg = HS256`: the legacy secret; no ring key is involved (see the design's Non-Goals).
+    /// * `alg = HS256`: the legacy secret, and only when no ring is attached (tests, a bare
+    ///   service). With a ring it is [`Error::InvalidToken`]: the secret must not mint tokens.
     /// * Anything else (`none`, `HS512`, ...) is [`Error::InvalidToken`].
     ///
     /// The `aud` claim is required and must be one of the expected audiences
@@ -743,7 +744,9 @@ impl JwtService {
                         _ => Error::InvalidToken,
                     })
             }
-            Algorithm::HS256 => {
+            // The legacy secret verifies only when no ring is attached. With a ring, anyone holding
+            // `JWT_SECRET` could otherwise mint an access token.
+            Algorithm::HS256 if self.key_ring.is_none() => {
                 let mut validation = Validation::default();
                 self.configure_validation(&mut validation, &audiences);
                 decode::<Claims>(token, &DecodingKey::from_secret(&self.secret), &validation)
@@ -1232,8 +1235,8 @@ mod tests {
 
     /// ‡ A characterization test: it passes on the parent commit. `alg: none` and an
     /// HS256 header signed with the wrong secret are refused, with and without an RSA key; an
-    /// HS256 token signed with the legacy secret is still accepted (the legacy branch stays, see
-    /// Non-Goals), and an RS256 key's public modulus used as an HMAC secret (the classic `alg`
+    /// HS256 token signed with the legacy secret is accepted only without a ring (see
+    /// `hs256_is_refused_when_a_key_ring_is_attached`), and an RS256 key's public modulus used as an HMAC secret (the classic `alg`
     /// confusion) is refused.
     #[test]
     fn alg_none_and_wrong_secret_hs256_refused() {
@@ -1265,8 +1268,11 @@ mod tests {
                 svc.verify_access_token(&wrong),
                 Err(Error::InvalidToken)
             ));
-            // The legacy secret still verifies an HS256 token (no ring key is involved).
-            assert!(svc.verify_access_token(&hs256_token(&claims)).is_ok());
+            // The legacy secret verifies an HS256 token only without a ring.
+            assert_eq!(
+                svc.verify_access_token(&hs256_token(&claims)).is_ok(),
+                svc.key_ring().is_none()
+            );
         }
         // Algorithm confusion: an HS256 token keyed with the RSA public modulus.
         let svc = rs256_jwt_service();
@@ -1284,6 +1290,36 @@ mod tests {
             svc.verify_access_token(&token),
             Err(Error::InvalidToken)
         ));
+    }
+
+    /// With a key ring attached the verifier refuses HS256 outright, even one signed with the
+    /// service's own secret and carrying valid claims: holding `JWT_SECRET` must not be enough to
+    /// mint an access token. An RS256 token of the ring still verifies. Without a ring (tests, a
+    /// bare service) HS256 with the secret still verifies.
+    #[test]
+    fn hs256_is_refused_when_a_key_ring_is_attached() {
+        let claims = claims_with_aud(Some(vec![TEST_ISSUER.to_string()]));
+        let hs256 = hs256_token(&claims);
+
+        let ringed = rs256_jwt_service();
+        assert!(matches!(
+            ringed.verify_access_token(&hs256),
+            Err(Error::InvalidToken)
+        ));
+        // The same HS256 token with an expired claim is refused as invalid, not as expired.
+        let mut stale = claims.clone();
+        stale.exp = (Utc::now() - Duration::hours(1)).timestamp();
+        assert!(matches!(
+            ringed.verify_access_token(&hs256_token(&stale)),
+            Err(Error::InvalidToken)
+        ));
+        // A token of the ring verifies.
+        let rs256 = mint(&ringed, None);
+        assert!(ringed.verify_access_token(&rs256).is_ok());
+
+        // No ring: the legacy path is unchanged.
+        let bare = test_jwt_service();
+        assert!(bare.verify_access_token(&hs256).is_ok());
     }
 
     /// T6: a token signed by the active key but naming a `kid` the ring does not hold is refused as

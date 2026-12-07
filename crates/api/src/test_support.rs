@@ -30,7 +30,7 @@ use tower::ServiceExt;
 
 use crate::{ratelimit, AppState};
 
-const TEST_JWT_SECRET: &[u8] = b"lullaby-test-only-hs256-secret-0123456789abcdef";
+pub(crate) const TEST_JWT_SECRET: &[u8] = b"lullaby-test-only-hs256-secret-0123456789abcdef";
 const LAZY_DATABASE_URL: &str = "postgres://lullaby:lullaby@127.0.0.1:1/lullaby_test_none";
 const DB_ENV: &str = "LULLABY_TEST_DATABASE_URL";
 /// Fixed, public, test-only master key list (`SECRETS_MASTER_KEYS` format) installed in every
