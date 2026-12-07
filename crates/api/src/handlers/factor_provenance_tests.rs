@@ -402,7 +402,7 @@ async fn a_totp_second_factor_is_the_sessions_factor_and_a_backup_code_is_not() 
     user.email_verified = true;
     user.totp_secret = Some(lullaby_core::TotpService::generate_secret().unwrap());
     user.totp_enabled = true;
-    user.backup_codes = vec![lullaby_core::hash_backup_code("backup-code-1")];
+    user.backup_codes = vec![lullaby_core::legacy_hash_backup_code("backup-code-1")];
     state.storage.users().update(&user).await.unwrap();
     state
         .storage

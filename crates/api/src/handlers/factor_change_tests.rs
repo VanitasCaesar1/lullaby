@@ -16,7 +16,7 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use lullaby_common::{User, UserRole, UserStatus};
-use lullaby_core::{hash_backup_code, JwtService, TotpService};
+use lullaby_core::{legacy_hash_backup_code, JwtService, TotpService};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -121,7 +121,7 @@ async fn env_with_totp() -> Option<Env> {
     let secret = TotpService::generate_secret().unwrap();
     user.totp_secret = Some(secret.clone());
     user.totp_enabled = true;
-    user.backup_codes = vec![hash_backup_code(BACKUP)];
+    user.backup_codes = vec![legacy_hash_backup_code(BACKUP)];
     state.storage.users().update(&user).await.unwrap();
     state
         .storage
@@ -191,7 +191,7 @@ impl Env {
 
 /// The codes the account holds are the one it started with: nothing was replaced.
 fn backup_untouched(user: &User) -> bool {
-    user.backup_codes == vec![hash_backup_code(BACKUP)]
+    user.backup_codes == vec![legacy_hash_backup_code(BACKUP)]
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -335,7 +335,9 @@ async fn an_unused_backup_code_regenerates_backup_codes() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     let after = env.reload().await;
     assert_eq!(after.backup_codes.len(), 10);
-    assert!(!after.backup_codes.contains(&hash_backup_code(BACKUP)));
+    assert!(!after
+        .backup_codes
+        .contains(&legacy_hash_backup_code(BACKUP)));
     env.cleanup().await;
 }
 

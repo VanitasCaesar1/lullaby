@@ -3,16 +3,26 @@
 
 use axum::http::{Method, StatusCode};
 use lullaby_common::{UserRole, UserStatus};
-use lullaby_core::hash_backup_code;
+use lullaby_core::{hash_backup_codes, legacy_hash_backup_code};
 use serde_json::json;
 
 use crate::middleware::suspension_tests::{call, make_user, session_token};
 use crate::test_support::{app_for, test_database_url, test_state};
 
 /// Eight requests present the same backup code at once: exactly one is accepted and the code is
-/// gone afterwards, for each code in turn.
+/// gone afterwards, for each code in turn. Rows in the salted Argon2 format.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_concurrent_uses_of_one_backup_code_succeed_once() {
+    concurrent_backup_code_use(false).await;
+}
+
+/// The same for rows written before backup codes were salted (unsalted SHA-256).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_concurrent_uses_of_one_legacy_backup_code_succeed_once() {
+    concurrent_backup_code_use(true).await;
+}
+
+async fn concurrent_backup_code_use(legacy: bool) {
     if test_database_url().is_none() {
         return;
     }
@@ -20,15 +30,15 @@ async fn two_concurrent_uses_of_one_backup_code_succeed_once() {
     let app = app_for(state.clone()).await;
     let user = make_user(&state, UserStatus::Active, UserRole::User).await;
     let codes: [&'static str; 3] = ["AAAA-1111", "BBBB-2222", "CCCC-3333"];
+    let hashed: Vec<String> = if legacy {
+        codes.map(legacy_hash_backup_code).to_vec()
+    } else {
+        hash_backup_codes(&codes.map(String::from)).unwrap()
+    };
     state
         .storage
         .users()
-        .set_mfa(
-            user.id,
-            Some("JBSWY3DPEHPK3PXP"),
-            true,
-            &codes.map(hash_backup_code),
-        )
+        .set_mfa(user.id, Some("JBSWY3DPEHPK3PXP"), true, &hashed)
         .await
         .unwrap();
     let (token, _) = session_token(&state, &user).await;
@@ -67,7 +77,7 @@ async fn two_concurrent_uses_of_one_backup_code_succeed_once() {
         let stored = state.storage.users().get(user.id).await.unwrap().unwrap();
         assert_eq!(stored.backup_codes.len(), codes.len() - round - 1);
         assert!(
-            !stored.backup_codes.contains(&hash_backup_code(code)),
+            !stored.backup_codes.contains(&hashed[round]),
             "round {round}: the code is still stored"
         );
     }
@@ -96,7 +106,7 @@ async fn regenerated_backup_codes_replace_the_old_ones_and_need_a_factor() {
     let stored = state.storage.users().get(user.id).await.unwrap().unwrap();
     assert!(stored.backup_codes.is_empty());
 
-    let old = hash_backup_code("OLD0-0000");
+    let old = legacy_hash_backup_code("OLD0-0000");
     state
         .storage
         .users()
@@ -132,13 +142,75 @@ async fn regenerated_backup_codes_replace_the_old_ones_and_need_a_factor() {
         .collect();
     assert_eq!(issued.len(), 10);
     let stored = state.storage.users().get(user.id).await.unwrap().unwrap();
-    assert_eq!(
-        stored.backup_codes,
-        issued
-            .iter()
-            .map(|c| hash_backup_code(c))
-            .collect::<Vec<_>>()
-    );
+    // Regenerating always writes the salted Argon2 format, never the legacy SHA-256.
+    assert_eq!(stored.backup_codes.len(), 10);
+    for (code, entry) in issued.iter().zip(&stored.backup_codes) {
+        assert!(
+            entry.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "not the salted format"
+        );
+        assert_ne!(entry, &legacy_hash_backup_code(code));
+    }
     assert!(!stored.backup_codes.contains(&old));
+    // The issued codes work, once.
+    let verify = |code: String| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/2fa/backup/verify",
+                &token,
+                Some(json!({ "code": code })),
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(verify(issued[3].clone()).await, StatusCode::OK);
+    assert_eq!(verify(issued[3].clone()).await, StatusCode::BAD_REQUEST);
+    assert_eq!(verify("ZZZZ-ZZZZ".into()).await, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        state
+            .storage
+            .users()
+            .get(user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .backup_codes
+            .len(),
+        9
+    );
     state.storage.users().delete(user.id).await.unwrap();
+}
+
+/// Two accounts holding the same code store different hashes, and neither is the plain SHA-256.
+#[tokio::test]
+async fn the_same_code_for_two_users_stores_different_hashes() {
+    if test_database_url().is_none() {
+        return;
+    }
+    let state = test_state().await;
+    let codes = ["AAAA-1111".to_string()];
+    let mut stored = Vec::new();
+    for _ in 0..2 {
+        let user = make_user(&state, UserStatus::Active, UserRole::User).await;
+        state
+            .storage
+            .users()
+            .set_mfa(
+                user.id,
+                Some("JBSWY3DPEHPK3PXP"),
+                true,
+                &hash_backup_codes(&codes).unwrap(),
+            )
+            .await
+            .unwrap();
+        let row = state.storage.users().get(user.id).await.unwrap().unwrap();
+        stored.push(row.backup_codes[0].clone());
+        state.storage.users().delete(user.id).await.unwrap();
+    }
+    assert_ne!(stored[0], stored[1]);
+    assert_ne!(stored[0], legacy_hash_backup_code(&codes[0]));
 }

@@ -7,7 +7,7 @@ use axum::{extract::State, http::HeaderMap, Json};
 use chrono::Utc;
 use lullaby_common::protection::Surface;
 use lullaby_common::Session;
-use lullaby_core::{verify_backup_code, AuthenticationState, JwtService, PasswordService};
+use lullaby_core::{verify_backup_code_async, AuthenticationState, JwtService, PasswordService};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -1130,7 +1130,10 @@ pub async fn login_mfa(
         "backup" => {
             // Consume the backup code so it can't be reused: one locked rewrite in the store, so
             // of two sign-ins presenting it at once only one gets through.
-            let spent = match verify_backup_code(&req.code, &user.backup_codes) {
+            let spent = match verify_backup_code_async(&req.code, &user.backup_codes)
+                .await
+                .map_err(ApiError::internal_from)?
+            {
                 Some(idx) => {
                     let stored_hash = user.backup_codes.remove(idx);
                     state

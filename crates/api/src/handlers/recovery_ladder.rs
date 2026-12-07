@@ -33,7 +33,7 @@
 use axum::{extract::State, http::HeaderMap, http::StatusCode, Json};
 use chrono::{Duration, Utc};
 use lullaby_common::{AuditAction, AuditLog, CredentialType, OtpAction, User};
-use lullaby_core::{verify_backup_code, PasswordService};
+use lullaby_core::{verify_backup_code_async, PasswordService};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -574,7 +574,10 @@ pub async fn verify_recovery(
                 .unwrap_or(false),
             None => false,
         },
-        _ => match verify_backup_code(code, &user.backup_codes) {
+        _ => match verify_backup_code_async(code, &user.backup_codes)
+            .await
+            .unwrap_or(None)
+        {
             Some(idx) => {
                 // Single use: the code is gone before the proof counts, and of two requests
                 // presenting it at once one wins.
@@ -818,7 +821,7 @@ mod tests {
     use axum::Router;
     use chrono::{Duration, Utc};
     use lullaby_common::{Credential, CredentialType, Session, User};
-    use lullaby_core::{generate_backup_codes, hash_backup_code, PasswordService};
+    use lullaby_core::{generate_backup_codes, legacy_hash_backup_code, PasswordService};
     use serde_json::{json, Value};
     use uuid::Uuid;
 
@@ -854,7 +857,10 @@ mod tests {
         if !backup_codes.is_empty() {
             user.totp_enabled = true;
             user.totp_secret = Some("JBSWY3DPEHPK3PXP".into());
-            user.backup_codes = backup_codes.iter().map(|c| hash_backup_code(c)).collect();
+            user.backup_codes = backup_codes
+                .iter()
+                .map(|c| legacy_hash_backup_code(c))
+                .collect();
         }
         h.state.storage.users().create(&user).await.unwrap();
         let verified = Utc::now() - email_age;
@@ -1133,7 +1139,7 @@ mod tests {
                 false,
                 &codes
                     .iter()
-                    .map(|c| hash_backup_code(c))
+                    .map(|c| legacy_hash_backup_code(c))
                     .collect::<Vec<_>>(),
             )
             .await
@@ -1195,7 +1201,7 @@ mod tests {
                 true,
                 &codes
                     .iter()
-                    .map(|c| hash_backup_code(c))
+                    .map(|c| legacy_hash_backup_code(c))
                     .collect::<Vec<_>>(),
             )
             .await

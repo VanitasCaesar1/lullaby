@@ -8,7 +8,7 @@
 
 use axum::{http::Method, http::StatusCode, Router};
 use lullaby_common::{User, UserRole};
-use lullaby_core::{hash_backup_code, TotpService};
+use lullaby_core::{legacy_hash_backup_code, TotpService};
 use serde_json::json;
 
 use crate::handlers::sign_in_experience::tests::{authed, user_with_token};
@@ -35,7 +35,7 @@ async fn env(enabled: bool) -> Option<Env> {
     let secret = TotpService::generate_secret().expect("secret");
     user.totp_secret = Some(secret.clone());
     user.totp_enabled = enabled;
-    user.backup_codes = vec![hash_backup_code(BACKUP)];
+    user.backup_codes = vec![legacy_hash_backup_code(BACKUP)];
     state.storage.users().update(&user).await.expect("update");
     state
         .storage

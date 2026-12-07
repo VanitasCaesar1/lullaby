@@ -9,7 +9,7 @@
 use axum::{http::Method, http::StatusCode, Router};
 use chrono::{Duration, Utc};
 use lullaby_common::{AuditAction, Credential, CredentialType, Session, User};
-use lullaby_core::{generate_backup_codes, hash_backup_code, PasswordService, TotpService};
+use lullaby_core::{generate_backup_codes, legacy_hash_backup_code, PasswordService, TotpService};
 use lullaby_storage::audit::AuditEventFilter;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -95,7 +95,7 @@ async fn account_with_key(
     let authenticator = register_passkey(&h.state, &user).await;
     let secret = TotpService::generate_secret().unwrap();
     let codes = generate_backup_codes(3);
-    let hashed: Vec<String> = codes.iter().map(|c| hash_backup_code(c)).collect();
+    let hashed: Vec<String> = codes.iter().map(|c| legacy_hash_backup_code(c)).collect();
     h.state
         .storage
         .users()

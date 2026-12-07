@@ -1,5 +1,5 @@
 use axum::{extract::State, Extension, Json};
-use lullaby_core::{generate_backup_codes, hash_backup_code, verify_backup_code};
+use lullaby_core::{generate_backup_codes, hash_backup_codes_async, verify_backup_code_async};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -59,7 +59,9 @@ pub async fn backup_verify(
     }
 
     // Find and consume the backup code
-    let idx = verify_backup_code(&req.code, &user.backup_codes)
+    let idx = verify_backup_code_async(&req.code, &user.backup_codes)
+        .await
+        .map_err(ApiError::internal_from)?
         .ok_or_else(|| ApiError::from_code(ErrorCode::InvalidCode, "Invalid backup code"))?;
 
     // Spend the code in one locked rewrite: of two requests presenting it at once, one wins.
@@ -166,7 +168,7 @@ pub async fn backup_regenerate(
 
     // Generate new backup codes
     let backup_codes = generate_backup_codes(10);
-    let hashed_codes: Vec<String> = backup_codes.iter().map(|c| hash_backup_code(c)).collect();
+    let hashed_codes = hash_backup_codes_async(backup_codes.clone()).await?;
 
     let replaced = state
         .storage

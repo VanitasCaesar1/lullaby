@@ -124,36 +124,125 @@ pub fn generate_backup_codes(count: usize) -> Vec<String> {
         .collect()
 }
 
-/// Hash a backup code for storage
-pub fn hash_backup_code(code: &str) -> String {
+/// Longest backup code (in bytes) we will check; bounds the work one request can cost.
+const MAX_BACKUP_CODE_BYTES: usize = 64;
+
+/// The text a backup code is hashed from: upper case, dashes removed.
+fn normalize_backup_code(code: &str) -> String {
+    code.to_uppercase().replace('-', "")
+}
+
+/// The pre-salt storage format: unsalted SHA-256 hex of the normalised code (64 hex digits).
+///
+/// Kept only to recognise rows written before backup codes were salted, and for tests that need
+/// such a row. New codes are never written this way; see [`hash_backup_codes`].
+pub fn legacy_hash_backup_code(code: &str) -> String {
     use sha2::{Digest, Sha256};
-    let normalized = code.to_uppercase().replace("-", "");
     let mut hasher = Sha256::new();
-    hasher.update(normalized.as_bytes());
+    hasher.update(normalize_backup_code(code).as_bytes());
     hex_encode(&hasher.finalize())
 }
 
-/// Verify a backup code against stored hashes (constant-time comparison)
-pub fn verify_backup_code(code: &str, hashed_codes: &[String]) -> Option<usize> {
-    let code_hash = hash_backup_code(code);
-    let code_hash_bytes = code_hash.as_bytes();
+fn is_legacy_backup_hash(stored: &str) -> bool {
+    stored.len() == 64 && stored.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
-    // H1: Use constant-time comparison to prevent timing side-channel attacks.
-    // We check ALL hashes regardless of match to avoid leaking which index matched.
+/// Hash one code set for storage: Argon2id (m=19,456 KiB, t=2, p=1, the OWASP minimum, as for
+/// passwords) with ONE random salt shared by every code of the set. Each entry is a PHC string
+/// (`$argon2id$...$salt$hash`), so the format says what it is and carries its own salt and cost.
+/// One salt per set, not per code, means a sign-in attempt costs one Argon2 run however many
+/// codes are left. CPU-intensive; async callers use [`hash_backup_codes_async`].
+pub fn hash_backup_codes(codes: &[String]) -> Result<Vec<String>> {
+    use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+    let hasher = crate::password::hasher()?;
+    let salt = SaltString::generate(&mut OsRng);
+    codes
+        .iter()
+        .map(|code| {
+            hasher
+                .hash_password(normalize_backup_code(code).as_bytes(), &salt)
+                .map(|h| h.to_string())
+                .map_err(|e| Error::Internal(format!("Failed to hash backup code: {}", e)))
+        })
+        .collect()
+}
+
+/// [`hash_backup_codes`] on the blocking pool, behind the global Argon2 semaphore.
+pub async fn hash_backup_codes_async(codes: Vec<String>) -> Result<Vec<String>> {
+    crate::password::run_hashing(move || hash_backup_codes(&codes)).await?
+}
+
+/// Verify a backup code against stored hashes, returning the index of the match.
+///
+/// A set is written with one salt, so the entered code is hashed ONCE, with the salt and cost of
+/// the first Argon2 entry, and compared with every stored entry; entries in the legacy unsalted
+/// format are compared by SHA-256 (cheap). Comparisons are constant-time and run over all entries
+/// so the index that matched does not leak. CPU-intensive; async callers use
+/// [`verify_backup_code_async`].
+pub fn verify_backup_code(code: &str, hashed_codes: &[String]) -> Option<usize> {
+    verify_backup_code_with(code, hashed_codes, derive_argon2)
+}
+
+/// Hash `normalized` with the salt and cost written in `stored` (a PHC string).
+fn derive_argon2(normalized: &str, stored: &str) -> Option<String> {
+    use argon2::password_hash::PasswordHasher;
+    use argon2::Argon2;
+    let parsed = crate::password::parse_stored(stored).ok()?;
+    let salt = parsed.salt?;
+    Argon2::default()
+        .hash_password_customized(
+            normalized.as_bytes(),
+            Some(parsed.algorithm),
+            parsed.version,
+            argon2::Params::try_from(&parsed).ok()?,
+            salt,
+        )
+        .ok()
+        .map(|h| h.to_string())
+}
+
+/// [`verify_backup_code`] with the Argon2 step injected so a test can count its runs.
+fn verify_backup_code_with(
+    code: &str,
+    hashed_codes: &[String],
+    derive: impl FnOnce(&str, &str) -> Option<String>,
+) -> Option<usize> {
+    use subtle::ConstantTimeEq;
+    if code.len() > MAX_BACKUP_CODE_BYTES {
+        return None;
+    }
+    let legacy = legacy_hash_backup_code(code);
+    let argon = hashed_codes
+        .iter()
+        .find(|h| !is_legacy_backup_hash(h))
+        .and_then(|template| derive(&normalize_backup_code(code), template));
+
     let mut found_index: Option<usize> = None;
     for (i, h) in hashed_codes.iter().enumerate() {
-        let h_bytes = h.as_bytes();
-        if h_bytes.len() == code_hash_bytes.len() {
-            let mut diff: u8 = 0;
-            for (a, b) in code_hash_bytes.iter().zip(h_bytes.iter()) {
-                diff |= a ^ b;
-            }
-            if diff == 0 {
+        let candidate = if is_legacy_backup_hash(h) {
+            Some(legacy.as_str())
+        } else {
+            argon.as_deref()
+        };
+        if let Some(candidate) = candidate {
+            if candidate.len() == h.len() && bool::from(candidate.as_bytes().ct_eq(h.as_bytes())) {
                 found_index = Some(i);
             }
         }
     }
     found_index
+}
+
+/// [`verify_backup_code`] on the blocking pool, behind the global Argon2 semaphore.
+pub async fn verify_backup_code_async(
+    code: &str,
+    hashed_codes: &[String],
+) -> Result<Option<usize>> {
+    if code.len() > MAX_BACKUP_CODE_BYTES {
+        return Ok(None);
+    }
+    let (code, hashed) = (code.to_string(), hashed_codes.to_vec());
+    crate::password::run_hashing(move || verify_backup_code(&code, &hashed)).await
 }
 
 fn hex_encode(data: &[u8]) -> String {
@@ -200,7 +289,7 @@ mod tests {
         let codes = generate_backup_codes(10);
         assert_eq!(codes.len(), 10);
 
-        let hashed: Vec<String> = codes.iter().map(|c| hash_backup_code(c)).collect();
+        let hashed = hash_backup_codes(&codes).unwrap();
 
         // Verify first code
         let idx = verify_backup_code(&codes[0], &hashed);
@@ -209,6 +298,98 @@ mod tests {
         // Invalid code
         let idx = verify_backup_code("XXXX-XXXX", &hashed);
         assert_eq!(idx, None);
+    }
+
+    const PHC_PREFIX: &str = "$argon2id$v=19$m=19456,t=2,p=1$";
+
+    /// The salt of a PHC entry (the fourth `$` field).
+    fn salt_of(entry: &str) -> &str {
+        entry.split('$').nth(4).unwrap()
+    }
+
+    #[test]
+    fn new_hashes_are_salted_per_set() {
+        let codes = vec!["ABCD-1234".to_string(), "WXYZ-9876".to_string()];
+        let a = hash_backup_codes(&codes).unwrap();
+        let b = hash_backup_codes(&codes).unwrap();
+        for entry in a.iter().chain(&b) {
+            assert!(entry.starts_with(PHC_PREFIX), "{entry}");
+        }
+        // One salt for the whole set, a fresh one for the next set, so the same codes of two
+        // users never store the same hash.
+        assert_eq!(salt_of(&a[0]), salt_of(&a[1]));
+        assert_ne!(salt_of(&a[0]), salt_of(&b[0]));
+        assert_ne!(a[0], b[0]);
+        // Not the legacy unsalted SHA-256.
+        assert_ne!(a[0], legacy_hash_backup_code(&codes[0]));
+        assert!(!is_legacy_backup_hash(&a[0]));
+        // The legacy hash is 64 hex digits of an unsalted SHA-256.
+        assert!(is_legacy_backup_hash(&legacy_hash_backup_code(&codes[0])));
+    }
+
+    #[test]
+    fn salted_codes_verify_and_wrong_codes_fail() {
+        let codes = generate_backup_codes(3);
+        let hashed = hash_backup_codes(&codes).unwrap();
+        for (i, code) in codes.iter().enumerate() {
+            assert_eq!(verify_backup_code(code, &hashed), Some(i));
+        }
+        assert_eq!(
+            verify_backup_code(&codes[1].to_lowercase(), &hashed),
+            Some(1)
+        );
+        assert_eq!(verify_backup_code("QQQQ-QQQQ", &hashed), None);
+        assert_eq!(verify_backup_code(&"A".repeat(100), &hashed), None);
+    }
+
+    #[test]
+    fn legacy_unsalted_rows_still_verify() {
+        let hashed = vec![
+            legacy_hash_backup_code("AAAA-1111"),
+            legacy_hash_backup_code("BBBB-2222"),
+        ];
+        assert_eq!(verify_backup_code("BBBB-2222", &hashed), Some(1));
+        assert_eq!(verify_backup_code("CCCC-3333", &hashed), None);
+    }
+
+    #[test]
+    fn verifying_runs_argon2_once_however_many_codes_are_left() {
+        let codes = generate_backup_codes(10);
+        let hashed = hash_backup_codes(&codes).unwrap();
+        for stored in [&hashed[..], &hashed[..1]] {
+            for code in [codes[0].as_str(), "QQQQ-QQQQ"] {
+                let mut runs = 0;
+                verify_backup_code_with(code, stored, |normalized, template| {
+                    runs += 1;
+                    derive_argon2(normalized, template)
+                });
+                assert_eq!(runs, 1, "{} codes left", stored.len());
+            }
+        }
+        // A legacy-only set costs no Argon2 run.
+        let legacy = vec![legacy_hash_backup_code("AAAA-1111")];
+        let mut runs = 0;
+        verify_backup_code_with("AAAA-1111", &legacy, |_, _| {
+            runs += 1;
+            None
+        });
+        assert_eq!(runs, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn async_variants_agree() {
+        let codes = generate_backup_codes(2);
+        let hashed = hash_backup_codes_async(codes.clone()).await.unwrap();
+        assert_eq!(
+            verify_backup_code_async(&codes[1], &hashed).await.unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            verify_backup_code_async("QQQQ-QQQQ", &hashed)
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     // --- Property-based tests ---
@@ -227,18 +408,20 @@ mod tests {
             }
         }
 
-        /// Backup code hashing is deterministic.
+        /// The legacy (pre-salt) hash is deterministic. New hashes are salted and are not: see
+        /// `new_hashes_are_salted_per_set`.
         #[test]
-        fn backup_code_hash_deterministic(code in "[A-Z0-9]{4}-[A-Z0-9]{4}") {
-            let h1 = hash_backup_code(&code);
-            let h2 = hash_backup_code(&code);
+        fn legacy_backup_code_hash_deterministic(code in "[A-Z0-9]{4}-[A-Z0-9]{4}") {
+            let h1 = legacy_hash_backup_code(&code);
+            let h2 = legacy_hash_backup_code(&code);
             prop_assert_eq!(h1, h2);
         }
 
-        /// Backup code verification is case-insensitive and dash-insensitive.
+        /// Backup code verification is case-insensitive and dash-insensitive (checked on the
+        /// legacy format, which is cheap; the normalisation is shared with the Argon2 format).
         #[test]
         fn backup_code_case_insensitive(code in "[A-Z0-9]{4}-[A-Z0-9]{4}") {
-            let hashed = vec![hash_backup_code(&code)];
+            let hashed = vec![legacy_hash_backup_code(&code)];
             // Lowercase version should also verify
             let lower = code.to_lowercase();
             prop_assert!(verify_backup_code(&lower, &hashed).is_some());
@@ -254,7 +437,7 @@ mod tests {
             fake in "[A-Z0-9]{4}-[A-Z0-9]{4}",
         ) {
             prop_assume!(real.to_uppercase().replace('-', "") != fake.to_uppercase().replace('-', ""));
-            let hashed = vec![hash_backup_code(&real)];
+            let hashed = vec![legacy_hash_backup_code(&real)];
             prop_assert!(verify_backup_code(&fake, &hashed).is_none());
         }
 
