@@ -1,6 +1,7 @@
 use base64::Engine;
 use lullaby_common::{Error, Result};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Verify PKCE code challenge.
 ///
@@ -17,7 +18,9 @@ pub fn verify_pkce(
             hasher.update(code_verifier.as_bytes());
             let hash = hasher.finalize();
             let computed = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hash);
-            Ok(computed == code_challenge)
+            // Constant time, like every other secret comparison: the stored challenge is never
+            // learnt from how long a refused exchange takes.
+            Ok(computed.as_bytes().ct_eq(code_challenge.as_bytes()).into())
         }
         "plain" => {
             // M3: Reject plain method — it provides no security benefit
@@ -58,6 +61,32 @@ mod tests {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let challenge = generate_code_challenge(verifier);
         assert!(verify_pkce(verifier, &challenge, "S256").unwrap());
+    }
+
+    /// RFC 7636, Appendix B.
+    #[test]
+    fn the_rfc_7636_example_verifies() {
+        assert!(verify_pkce(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "S256"
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn a_wrong_verifier_or_challenge_is_refused() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = generate_code_challenge(verifier);
+        assert!(!verify_pkce(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXK",
+            &challenge,
+            "S256"
+        )
+        .unwrap());
+        // A challenge of another length, or none, never matches.
+        assert!(!verify_pkce(verifier, &challenge[..challenge.len() - 1], "S256").unwrap());
+        assert!(!verify_pkce(verifier, "", "S256").unwrap());
     }
 
     #[test]
