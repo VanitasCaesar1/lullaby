@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use crate::net_guard::{GuardedClient, NetGuardError};
 use base64::Engine;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use lullaby_common::webhook::{ATTEMPT_TIMEOUT_SECS, MAX_RESPONSE_BODY_BYTES};
 use lullaby_common::{Result, WebhookConfig};
 use lullaby_storage::webhooks::{

@@ -40,10 +40,10 @@ tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
 
 # Crypto
 rand = "0.8"
-sha2 = { version = "0.10", features = ["oid"] }
-sha1 = { version = "0.10", features = ["oid"] }
+sha2 = { version = "0.11", features = ["oid"] }
+sha1 = { version = "0.11", features = ["oid"] }
 base64 = "0.23"
-hmac = "0.12"
+hmac = "0.13"
 rsa = "0.10"
 # OS randomness for rsa 0.10 key generation (its rand_core 0.10 takes getrandom::SysRng, not rand 0.8 OsRng).
 getrandom = { version = "0.4", features = ["sys_rng"] }

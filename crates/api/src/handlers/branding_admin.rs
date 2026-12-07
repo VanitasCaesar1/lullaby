@@ -732,7 +732,7 @@ pub async fn upload_asset(
     let store = state.storage.branding();
     let id = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&body))
+        hex::encode(Sha256::digest(&body))
     };
     if store.asset(&id).await?.is_none()
         && store.asset_count().await? >= crate::brand_assets::MAX_ASSETS
