@@ -21,10 +21,16 @@ ignore = [
     "RUSTSEC-2026-0381",
     # RUSTSEC-2026-0387: crypto-bigint 0.5 timing variability in operations
     # meant to be constant time. Fixed in 0.7.6, which needs elliptic-curve
-    # 0.14; our only path is openidconnect 4 -> p256/p384 0.13. We use those
-    # curves solely to verify ECDSA signatures on upstream ID tokens with the
-    # provider's public key; no private scalar is ever handled, so timing
-    # leaks expose nothing secret. Drop when openidconnect moves to p256 0.14.
+    # 0.14; we reach crypto-bigint 0.5 through p256/p384 0.13, pulled by
+    # openidconnect 4 and jsonwebtoken 10 (rust_crypto). Two uses:
+    # - verifying ECDSA signatures on upstream ID tokens with the provider's
+    #   public key: no private scalar, so a timing leak exposes nothing;
+    # - signing Sign in with Apple's ES256 client_secret with the operator's
+    #   .p8 key (handlers/social.rs). This one handles a private scalar, so
+    #   the signed secret is cached and reused for its five-minute life: the
+    #   key signs at most once every four minutes per app, and no request can
+    #   make it sign on demand to collect timings.
+    # Drop when openidconnect and jsonwebtoken move to p256 0.14.
     "RUSTSEC-2026-0387",
     # RUSTSEC-2026-0459: libsqlite3-sys 0.30 bundles a vulnerable SQLite. It is
     # in Cargo.lock only because sqlx lists its optional SQLite driver there;
