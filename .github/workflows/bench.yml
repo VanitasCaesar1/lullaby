@@ -60,9 +60,7 @@ jobs:
           ref: ${{ inputs.head_ref || github.sha }}
           path: head
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
       # samael (SAML) links libxmlsec1 and generates its bindings with bindgen. The rest runs the bench: Redis
       # for the server, psql for the dataset, nginx for the per-request client address, jq for the results.
       - name: Install build and bench tools
