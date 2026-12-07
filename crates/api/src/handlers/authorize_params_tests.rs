@@ -804,10 +804,17 @@ async fn the_browser_social_callback_sends_the_terms_to_the_hosted_page() {
         super::social::complete_social_web_login(
             &env.state,
             &user,
-            REDIRECT,
-            &env.client_id,
+            &AuthorizeRequest {
+                response_type: "code".to_string(),
+                client_id: env.client_id.clone(),
+                redirect_uri: REDIRECT.to_string(),
+                scope: "openid".to_string(),
+                state: Some(STATE.to_string()),
+                code_challenge: Some(CHALLENGE.to_string()),
+                code_challenge_method: Some("S256".to_string()),
+                ..Default::default()
+            },
             &axum::http::HeaderMap::new(),
-            Some(STATE),
         )
         .await
         .expect("a redirect")
@@ -928,8 +935,8 @@ fn every_authorization_code_is_minted_after_the_terms_check() {
         }
     }
     assert!(
-        literals >= 5,
-        "the scan found {literals} literals; it should find the five that exist"
+        literals >= 4,
+        "the scan found {literals} literals; it should find the four that exist (the browser social sign-in mints through `authorize::generate_auth_code`)"
     );
     assert!(
         bare.is_empty(),

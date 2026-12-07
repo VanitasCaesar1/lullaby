@@ -71,6 +71,15 @@ Changes to how a flow behaves, with no switch (before 1.0 they ship without one;
   open. Phone change, merge, step-up and account deletion by SMS now count against the budget too (they did not).
   Captcha is still off by default. See [Limit SMS destinations](site/content/docs/operations/messaging.mdx#limit-sms-destinations).
 
+- **Social and upstream sign-in, security:** a browser sign-in through Google, Apple or an upstream provider now ends
+  in a code only through the checks `GET /authorize` applies (the same functions). A third-party app gets a code only
+  for scopes the person already granted it; first time, the browser goes to the hosted sign-in page with the request,
+  where consent is asked. A scope the client is not registered for is `invalid_scope`, and a public client without
+  PKCE (`code_challenge`, `S256`) is `invalid_request`, back to the app's `redirect_uri` before the provider is asked.
+  The start routes take `scope`, `state` (social; upstream already did), `code_challenge`, `code_challenge_method`,
+  `nonce` and `prompt` as `/authorize` does, and the code and the ID token carry the PKCE challenge and the nonce.
+  Apps that start these routes without PKCE must add it. See
+  [Sign-in methods](site/content/docs/concepts/sign-in-methods.mdx).
 - **Abuse signals, security:** the credential-stuffing signals count over the last hour instead of the clock hour, so an attack that
   spans the top of the hour is no longer counted from zero again (`docs/designs/protection-sliding-window.md`). The
   distinct signals (accounts failing from one address or device, addresses failing against one account, identifiers
@@ -234,6 +243,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 - LDAP applies its `[ldap.tls]` settings. `ca_cert_path` and `danger_accept_invalid_certs` were read but never used:
   a private CA was ignored, so its directory could not be verified. The CA file's certificates are now trusted in
   addition to the system roots, and a file that cannot be read or holds no certificate is refused with a clear error.
+- Social and upstream browser sign-in issued an authorization code straight to the requesting app: a third-party app
+  got a code, with scopes it was not registered for and without PKCE or its nonce, for a person who never consented.
+  The code now goes through the `/authorize` checks (see Behaviour).
 - LDAP sign-in refuses an empty password before it asks the directory. A name with an empty password is an
   unauthenticated bind, which many directories answer with success, so anyone could sign in as any directory account.
 - The refresh grant at `POST /token` claims the refresh token in one transaction, as `/refresh` does: of concurrent

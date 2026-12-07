@@ -47,6 +47,8 @@ fn err(code: &str, message: &str) -> Value {
 
 /// The redirect URI the test client registers.
 const REDIRECT: &str = "https://app.example.invalid/cb";
+/// The PKCE challenge the test apps send (a public client must).
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const GOOGLE_SECRET: &str = "google-secret-for-tests";
 const APPLE_TEAM: &str = "TEAM123456";
 const APPLE_KEY_ID: &str = "KEY1234567";
@@ -78,7 +80,7 @@ struct Env {
     web_id: String,
     /// Audience of a token from a native app (Google iOS client, Apple bundle id).
     native_id: String,
-    /// A registered client whose only redirect URI is `REDIRECT`, for the browser flow.
+    /// A registered first-party client whose only redirect URI is `REDIRECT`, for the browser flow.
     client_id: String,
     emails: Vec<String>,
     /// The sign-in experience is one global row that other tests change; the routes read it, so
@@ -113,12 +115,15 @@ async fn env_with(
     state
         .storage
         .clients()
-        .upsert(&OAuthClient::new(
-            client_id.clone(),
-            "Social test client".to_string(),
-            vec![REDIRECT.to_string()],
-            vec!["openid".to_string()],
-        ))
+        .upsert(
+            &OAuthClient::new(
+                client_id.clone(),
+                "Social test client".to_string(),
+                vec![REDIRECT.to_string()],
+                vec!["openid".to_string()],
+            )
+            .as_first_party(),
+        )
         .await
         .expect("register client");
     let app = app_for(state.clone()).await;
@@ -1103,6 +1108,8 @@ async fn saved_state_for(env: &Env, nonce: Option<&str>, redirect_uri: &str) -> 
             oauth_params: json!({
                 "redirect_uri": redirect_uri,
                 "client_id": env.client_id,
+                "code_challenge": CHALLENGE,
+                "code_challenge_method": "S256",
             }),
             nonce: nonce.map(str::to_string),
             created_at: Utc::now(),
@@ -1267,7 +1274,7 @@ async fn apple_code_exchange_sends_an_es256_client_secret_in_the_body() {
 
 fn authorize_uri(env: &Env, client_id: &str, redirect_uri: &str) -> String {
     format!(
-        "/social/{}/authorize?client_id={}&redirect_uri={}",
+        "/social/{}/authorize?code_challenge={CHALLENGE}&code_challenge_method=S256&client_id={}&redirect_uri={}",
         env.provider,
         urlencoding::encode(client_id),
         urlencoding::encode(redirect_uri)
@@ -1380,12 +1387,15 @@ async fn a_state_with_an_unregistered_redirect_gets_no_code_at_the_callback() {
     env.state
         .storage
         .clients()
-        .upsert(&OAuthClient::new(
-            env.client_id.clone(),
-            "Social test client".to_string(),
-            vec![REDIRECT.to_string()],
-            vec!["openid".to_string()],
-        ))
+        .upsert(
+            &OAuthClient::new(
+                env.client_id.clone(),
+                "Social test client".to_string(),
+                vec![REDIRECT.to_string()],
+                vec!["openid".to_string()],
+            )
+            .as_first_party(),
+        )
         .await
         .expect("register client");
     let state = saved_state(&env, Some(&nonce)).await;
@@ -1394,6 +1404,331 @@ async fn a_state_with_an_unregistered_redirect_gets_no_code_at_the_callback() {
     assert!(location(&res).starts_with(&format!("{REDIRECT}?code=")));
     env.created(&mail).await;
     env.cleanup().await;
+}
+
+// ── Browser flow: the checks `/authorize` applies ───────────────────────────────
+
+/// A registered third-party client (public unless `confidential`) for the browser flow.
+async fn third_party(env: &Env, scopes: &[&str], confidential: bool) -> String {
+    let id = unique("social-third");
+    let mut client = OAuthClient::new(
+        id.clone(),
+        "Third-party test client".to_string(),
+        vec![REDIRECT.to_string()],
+        scopes.iter().map(|s| s.to_string()).collect(),
+    );
+    if confidential {
+        client.client_type = lullaby_common::ClientType::Confidential;
+    }
+    env.state
+        .storage
+        .clients()
+        .upsert(&client)
+        .await
+        .expect("register client");
+    id
+}
+
+/// The provider's callback for a state that carries `extra` (the app's request) next to
+/// `client_id` and `REDIRECT`, for the person with `mail`.
+async fn callback_with(
+    env: &Env,
+    client_id: &str,
+    extra: Value,
+    mail: &str,
+    sub: &str,
+) -> TestResponse {
+    apple_public_pem();
+    let nonce = unique("nonce");
+    let mut claims = env.google_claims(sub, mail, true);
+    claims["nonce"] = json!(nonce);
+    *env.stub.claims.lock().expect("lock") = claims;
+    let mut params = json!({"redirect_uri": REDIRECT, "client_id": client_id});
+    if let (Some(p), Some(e)) = (params.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    let id = unique("state");
+    env.state
+        .storage
+        .social()
+        .save_state(&SocialLoginState {
+            id: id.clone(),
+            provider: env.provider,
+            oauth_params: params,
+            nonce: Some(nonce),
+            created_at: Utc::now(),
+            expires_at: Utc::now() + chrono::Duration::minutes(10),
+        })
+        .await
+        .expect("save state");
+    callback(env, "good-code", &id).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_party_app_gets_no_code_without_consent_and_the_code_carries_its_request() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let client = third_party(&env, &["openid", "profile"], false).await;
+    let (sub, mail) = (unique("g-sub"), email());
+    let request = json!({
+        "scope": "openid", "state": "app-state", "nonce": "app-nonce",
+        "code_challenge": CHALLENGE, "code_challenge_method": "S256",
+    });
+
+    // Not consented yet: the sign-in is verified, but no code goes to the app. The browser is
+    // sent to the hosted sign-in page with the request, whose consent step runs.
+    let res = callback_with(&env, &client, request.clone(), &mail, &sub).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    let loc = location(&res);
+    assert!(loc.starts_with("/universal-login?"), "{loc}");
+    assert!(!loc.contains("code="), "{loc}");
+    for part in [
+        format!("client_id={client}"),
+        "scope=openid".to_string(),
+        format!("code_challenge={CHALLENGE}"),
+        "nonce=app-nonce".to_string(),
+        "state=app-state".to_string(),
+    ] {
+        assert!(loc.contains(&part), "{part} in {loc}");
+    }
+    let user = env.created(&mail).await;
+
+    // Consent for a different scope does not cover this request either.
+    let consent = |scopes: &[&str]| lullaby_common::UserConsent {
+        user_id: user.id,
+        client_id: client.clone(),
+        scopes: scopes.iter().map(|s| s.to_string()).collect(),
+        granted_at: Utc::now(),
+    };
+    env.state
+        .storage
+        .consent()
+        .grant(&consent(&["profile"]))
+        .await
+        .expect("grant");
+    let res = callback_with(&env, &client, request.clone(), &mail, &sub).await;
+    assert!(
+        location(&res).starts_with("/universal-login?"),
+        "{}",
+        location(&res)
+    );
+
+    // Consent granted: the code goes to the app with its state, PKCE challenge and nonce, and the
+    // exchange puts the nonce in the ID token.
+    env.state
+        .storage
+        .consent()
+        .grant(&consent(&["openid"]))
+        .await
+        .expect("grant");
+    let res = callback_with(&env, &client, request.clone(), &mail, &sub).await;
+    let loc = location(&res);
+    assert!(loc.starts_with(&format!("{REDIRECT}?code=")), "{loc}");
+    assert!(loc.ends_with("&state=app-state"), "{loc}");
+    let code = loc
+        .trim_start_matches(&format!("{REDIRECT}?code="))
+        .split('&')
+        .next()
+        .expect("code")
+        .to_string();
+    let stored = env
+        .state
+        .storage
+        .codes()
+        .get(&code)
+        .await
+        .expect("read")
+        .expect("code stored");
+    assert_eq!(stored.scopes, vec!["openid".to_string()]);
+    assert_eq!(stored.code_challenge.as_deref(), Some(CHALLENGE));
+    assert_eq!(stored.nonce.as_deref(), Some("app-nonce"));
+
+    // `prompt=consent` asks again.
+    let mut again = request.clone();
+    again["prompt"] = json!("consent");
+    let res = callback_with(&env, &client, again, &mail, &sub).await;
+    assert!(
+        location(&res).starts_with("/universal-login?"),
+        "{}",
+        location(&res)
+    );
+    let _ = env.state.storage.clients().delete(&client).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_nonce_the_app_sent_ends_up_in_the_id_token_from_the_code_exchange() {
+    use base64::Engine as _;
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    // A first-party public client with `openid`: no consent screen, PKCE still required.
+    let (sub, mail) = (unique("g-sub"), email());
+    let (verifier, challenge) = crate::handlers::sso_binding_tests::pkce();
+    let res = callback_with(
+        &env,
+        &env.client_id.clone(),
+        json!({
+            "scope": "openid", "nonce": "app-nonce-xyz",
+            "code_challenge": challenge, "code_challenge_method": "S256",
+        }),
+        &mail,
+        &sub,
+    )
+    .await;
+    let loc = location(&res);
+    assert!(loc.starts_with(&format!("{REDIRECT}?code=")), "{loc}");
+    let code = loc
+        .trim_start_matches(&format!("{REDIRECT}?code="))
+        .to_string();
+    env.created(&mail).await;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri={}&client_id={}&code_verifier={verifier}",
+        urlencoding::encode(REDIRECT),
+        env.client_id
+    );
+    let res = send(
+        &env.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("valid request"),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let id_token = res.json()["id_token"]
+        .as_str()
+        .expect("an ID token")
+        .to_string();
+    let payload = id_token.split('.').nth(1).expect("a JWT");
+    let claims: Value = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .expect("base64"),
+    )
+    .expect("claims");
+    assert_eq!(claims["nonce"], "app-nonce-xyz", "{claims}");
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_party_app_still_completes_without_a_consent_screen() {
+    let Some(mut env) = env(SocialProvider::Google).await else {
+        return;
+    };
+    let (sub, mail) = (unique("g-sub"), email());
+    let res = callback_with(
+        &env,
+        &env.client_id.clone(),
+        json!({"scope": "openid", "code_challenge": CHALLENGE, "code_challenge_method": "S256"}),
+        &mail,
+        &sub,
+    )
+    .await;
+    assert!(
+        location(&res).starts_with(&format!("{REDIRECT}?code=")),
+        "{}",
+        location(&res)
+    );
+    env.created(&mail).await;
+    env.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scope_the_client_is_not_registered_for_is_refused_at_the_start_and_the_callback() {
+    for provider in [SocialProvider::Google, SocialProvider::Apple] {
+        let Some(mut env) = env(provider).await else {
+            return;
+        };
+        let client = third_party(&env, &["openid"], false).await;
+        let start = format!(
+            "{}&scope={}",
+            authorize_uri(&env, &client, REDIRECT),
+            urlencoding::encode("openid admin")
+        );
+        let res = get(&env, &start).await;
+        let loc = location(&res);
+        assert!(
+            loc.starts_with(&format!("{REDIRECT}?error=invalid_scope")),
+            "{provider}: {loc}"
+        );
+
+        // A state row that carries one anyway (parked before the check) gets no code.
+        if provider == SocialProvider::Google {
+            let (sub, mail) = (unique("g-sub"), email());
+            let res = callback_with(
+                &env,
+                &client,
+                json!({
+                    "scope": "openid admin",
+                    "code_challenge": CHALLENGE, "code_challenge_method": "S256",
+                }),
+                &mail,
+                &sub,
+            )
+            .await;
+            let loc = location(&res);
+            assert!(
+                loc.starts_with(&format!("{REDIRECT}?error=invalid_scope")),
+                "{loc}"
+            );
+            assert!(!loc.contains("code="), "{loc}");
+            env.emails.push(mail);
+        }
+        let _ = env.state.storage.clients().delete(&client).await;
+        env.cleanup().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_client_without_pkce_is_refused_at_the_start_and_gets_no_code() {
+    for provider in [SocialProvider::Google, SocialProvider::Apple] {
+        let Some(mut env) = env(provider).await else {
+            return;
+        };
+        // First party or not, a public client must use PKCE.
+        for client in [
+            env.client_id.clone(),
+            third_party(&env, &["openid"], false).await,
+        ] {
+            let uri = format!(
+                "/social/{provider}/authorize?client_id={client}&redirect_uri={}",
+                urlencoding::encode(REDIRECT)
+            );
+            let res = get(&env, &uri).await;
+            let loc = location(&res);
+            assert!(
+                loc.starts_with(&format!("{REDIRECT}?error=invalid_request")),
+                "{provider}: {loc}"
+            );
+            assert!(!loc.contains("accounts.google.com") && !loc.contains("appleid.apple.com"));
+
+            if provider == SocialProvider::Google {
+                // A state row parked without a challenge gets no code either.
+                let (sub, mail) = (unique("g-sub"), email());
+                let res = callback_with(&env, &client, json!({}), &mail, &sub).await;
+                let loc = location(&res);
+                assert!(
+                    loc.starts_with(&format!("{REDIRECT}?error=invalid_request")),
+                    "{loc}"
+                );
+                env.emails.push(mail);
+            }
+        }
+        // A confidential client does not need one.
+        let confidential = third_party(&env, &["openid"], true).await;
+        let uri = format!(
+            "/social/{provider}/authorize?client_id={confidential}&redirect_uri={}",
+            urlencoding::encode(REDIRECT)
+        );
+        let res = get(&env, &uri).await;
+        assert!(!location(&res).starts_with(REDIRECT), "{}", location(&res));
+        let _ = env.state.storage.clients().delete(&confidential).await;
+        env.cleanup().await;
+    }
 }
 
 // ── Two links at once ───────────────────────────────────────────────────────────

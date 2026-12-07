@@ -972,23 +972,51 @@ mod tests {
         let _row = ROW_LOCK.lock().await;
         let mut fx = Fx::new(true, settings(true, true), true, false).await;
         let user = fx.user_on(&fx.domain.clone()).await;
-        let go = |state: AppState, user: User| async move {
-            let res = crate::handlers::social::complete_social_web_login(
-                &state,
-                &user,
-                "https://app.example.invalid/callback",
-                "test-client",
-                &axum::http::HeaderMap::new(),
-                Some("st-9"),
+        // The code that is issued once the policy allows it goes through the `/authorize`
+        // checks, so the app is registered (first party; a public client sends PKCE).
+        let client_id = format!("org-social-{}", Uuid::new_v4().simple());
+        fx.state
+            .storage
+            .clients()
+            .upsert(
+                &lullaby_common::OAuthClient::new(
+                    client_id.clone(),
+                    "Org social test".to_string(),
+                    vec!["https://app.example.invalid/callback".to_string()],
+                    vec!["openid".to_string()],
+                )
+                .as_first_party(),
             )
             .await
             .unwrap();
-            res.headers()
-                .get(axum::http::header::LOCATION)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_string()
+        let go = |state: AppState, user: User| {
+            let client_id = client_id.clone();
+            async move {
+                let res = crate::handlers::social::complete_social_web_login(
+                    &state,
+                    &user,
+                    &crate::handlers::authorize::AuthorizeRequest {
+                        response_type: "code".to_string(),
+                        client_id,
+                        redirect_uri: "https://app.example.invalid/callback".to_string(),
+                        state: Some("st-9".to_string()),
+                        code_challenge: Some(
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
+                        ),
+                        code_challenge_method: Some("S256".to_string()),
+                        ..Default::default()
+                    },
+                    &axum::http::HeaderMap::new(),
+                )
+                .await
+                .unwrap();
+                res.headers()
+                    .get(axum::http::header::LOCATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string()
+            }
         };
         let location = go(fx.state.clone(), user.clone()).await;
         assert!(
@@ -1003,6 +1031,7 @@ mod tests {
         fx.set_policy(false, true, true).await;
         let location = go(fx.state.clone(), user).await;
         assert!(location.contains("code="), "{location}");
+        let _ = fx.state.storage.clients().delete(&client_id).await;
         fx.cleanup().await;
     }
 

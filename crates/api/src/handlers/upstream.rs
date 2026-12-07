@@ -66,10 +66,13 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use super::adaptive_mfa::SignInContext;
+use super::authorize::AuthorizeRequest;
 use super::mfa_policy::{passwordless_second_factor, SignInOutcome};
 use super::org_sign_in::{require_org_sign_in, SignInError, SignInMethod};
 use super::sign_in_experience::{require_method, Method};
-use super::social::{complete_social_web_login, issue_social_session, SocialTokenResponse};
+use super::social::{
+    check_app_request, complete_social_web_login, issue_social_session, SocialTokenResponse,
+};
 use crate::cookies::{cookie_value, with_cookie};
 use crate::error::{ApiError, ErrorCode};
 use crate::AppState;
@@ -612,6 +615,22 @@ pub struct AuthorizeQuery {
     /// `link`: attach the provider to the signed-in user (Bearer token required).
     #[serde(default)]
     pub mode: Option<String>,
+    /// The scopes the app asks for, as for `/authorize` (default: `openid profile email
+    /// offline_access`, limited to the client's registered scopes).
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// PKCE challenge, as for `/authorize`; required for a public client.
+    #[serde(default)]
+    pub code_challenge: Option<String>,
+    /// `S256`, the only method.
+    #[serde(default)]
+    pub code_challenge_method: Option<String>,
+    /// The OpenID Connect `nonce` the app wants in the ID token.
+    #[serde(default)]
+    pub nonce: Option<String>,
+    /// As for `/authorize`: `consent` asks again; `none` and `select_account` are refused.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 /// What the callback needs, parked server-side between the two redirects.
@@ -625,6 +644,36 @@ struct Flow {
     redirect_uri: String,
     downstream_state: Option<String>,
     link_user_id: Option<Uuid>,
+    /// What the app asked for, held for the authorize checks at the callback. A flow parked before
+    /// these existed has none, which is the bare request.
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    code_challenge: Option<String>,
+    #[serde(default)]
+    code_challenge_method: Option<String>,
+    #[serde(default)]
+    app_nonce: Option<String>,
+    #[serde(default)]
+    prompt: Option<String>,
+}
+
+impl Flow {
+    /// The app's request, as `/authorize` would have received it.
+    fn app_request(&self) -> AuthorizeRequest {
+        AuthorizeRequest {
+            response_type: "code".to_string(),
+            client_id: self.client_id.clone(),
+            redirect_uri: self.redirect_uri.clone(),
+            scope: self.scope.clone(),
+            state: self.downstream_state.clone(),
+            code_challenge: self.code_challenge.clone(),
+            code_challenge_method: self.code_challenge_method.clone(),
+            nonce: self.app_nonce.clone(),
+            prompt: self.prompt.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 /// GET /upstream/:provider/authorize
@@ -656,6 +705,26 @@ pub async fn upstream_authorize(
         Some(_) => return Err(ApiError::from_code(ErrorCode::InvalidMode, "Unknown mode")),
     };
 
+    // A sign-in that ends in a code for the app is held to what `/authorize` holds its own
+    // requests to, here and again at the callback; a refusal goes back to the app.
+    let mut app = AuthorizeRequest {
+        response_type: "code".to_string(),
+        client_id: q.client_id.clone(),
+        redirect_uri: q.redirect_uri.clone(),
+        scope: q.scope.clone().unwrap_or_default(),
+        state: q.state.clone().filter(|s| !s.is_empty()),
+        code_challenge: q.code_challenge.clone().filter(|s| !s.is_empty()),
+        code_challenge_method: q.code_challenge_method.clone().filter(|s| !s.is_empty()),
+        nonce: q.nonce.clone().filter(|s| !s.is_empty()),
+        prompt: q.prompt.clone().filter(|s| !s.is_empty()),
+        ..Default::default()
+    };
+    if link_user_id.is_none() {
+        if let Some(refusal) = check_app_request(&state, &mut app).await? {
+            return Ok(refusal);
+        }
+    }
+
     let oidc = connect(&provider).await?;
     let state_id = generate_token();
     let flow = Flow {
@@ -667,6 +736,11 @@ pub async fn upstream_authorize(
         redirect_uri: q.redirect_uri,
         downstream_state: q.state.filter(|s| !s.is_empty()),
         link_user_id,
+        scope: app.scope,
+        code_challenge: app.code_challenge,
+        code_challenge_method: app.code_challenge_method,
+        app_nonce: app.nonce,
+        prompt: app.prompt,
     };
     let pkce = provider.use_pkce.then(PkceCodes::generate);
     let flow = Flow {
@@ -824,15 +898,8 @@ pub async fn upstream_callback(
         None,
     )
     .await;
-    let response = complete_social_web_login(
-        &state,
-        &outcome.user,
-        &flow.redirect_uri,
-        &flow.client_id,
-        &headers,
-        app_state,
-    )
-    .await?;
+    let response =
+        complete_social_web_login(&state, &outcome.user, &flow.app_request(), &headers).await?;
     with_cookie(response, &clear)
 }
 
@@ -1532,6 +1599,8 @@ mod tests {
     // ------------------------------------------------------------------
 
     const APP_REDIRECT: &str = "https://app.example.invalid/cb";
+    /// The PKCE challenge the test apps send (a public client must).
+    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
     struct Started {
         state_id: String,
@@ -1577,7 +1646,7 @@ mod tests {
         bearer: Option<&str>,
     ) -> Started {
         let uri = format!(
-            "/upstream/microsoft/authorize?client_id={client}&redirect_uri={}&state=app-state-1{extra}",
+            "/upstream/microsoft/authorize?client_id={client}&redirect_uri={}&state=app-state-1&code_challenge={CHALLENGE}&code_challenge_method=S256{extra}",
             urlencoding::encode(APP_REDIRECT)
         );
         let res = call(app, &uri, None, ip, bearer).await;
@@ -1655,7 +1724,8 @@ mod tests {
             "Upstream test".into(),
             vec![APP_REDIRECT.to_string()],
             vec!["openid".into()],
-        );
+        )
+        .as_first_party();
         state.storage.clients().upsert(&client).await.unwrap();
 
         let stub = spawn_stub(crate::test_support::stub_idp_key()).await;
@@ -1700,6 +1770,241 @@ mod tests {
         for id in user_ids {
             state.storage.users().delete(id).await.unwrap();
         }
+    }
+
+    /// A browser sign-in through an upstream provider ends in a code for the app only through
+    /// the checks `/authorize` applies: the scope allowlist, PKCE, consent, and the app's nonce
+    /// reaching the code.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_third_party_app_gets_the_authorize_checks_on_an_upstream_sign_in() {
+        // DB-backed: skipped without LULLABY_TEST_DATABASE_URL.
+        if test_database_url().is_none() {
+            return;
+        }
+        let _guard = ROW_LOCK.lock().await;
+        let state = test_state().await;
+        let app = app_for(state.clone()).await;
+        let original = SignInExperience::default();
+        let tag = Uuid::new_v4().simple().to_string();
+        let client_id = format!("ups-tp-{tag}");
+        state
+            .storage
+            .clients()
+            .upsert(&OAuthClient::new(
+                client_id.clone(),
+                "Third-party upstream test".into(),
+                vec![APP_REDIRECT.to_string()],
+                vec!["openid".into(), "profile".into()],
+            ))
+            .await
+            .unwrap();
+        let stub = spawn_stub(crate::test_support::stub_idp_key()).await;
+        let mut with_ms = original.clone();
+        with_ms.social.push("microsoft".to_string());
+        state
+            .storage
+            .sign_in_experience()
+            .update(&with_ms, None)
+            .await
+            .unwrap();
+        state
+            .storage
+            .upstream_providers()
+            .upsert(&provider_row(&stub, &client_id))
+            .await
+            .unwrap();
+
+        let scenario = {
+            let (state, app, stub, client_id, tag) = (
+                state.clone(),
+                app.clone(),
+                stub.clone(),
+                client_id.clone(),
+                tag.clone(),
+            );
+            tokio::spawn(
+                async move { third_party_scenario(state, app, stub, client_id, tag).await },
+            )
+        };
+        let outcome = scenario.await;
+
+        state
+            .storage
+            .sign_in_experience()
+            .update(&original, None)
+            .await
+            .unwrap();
+        state
+            .storage
+            .upstream_providers()
+            .delete("microsoft")
+            .await
+            .unwrap();
+        state.storage.clients().delete(&client_id).await.unwrap();
+        cleanup_users(&state, &tag).await;
+        if let Err(e) = outcome {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn third_party_scenario(
+        state: AppState,
+        app: Router,
+        stub: Stub,
+        client_id: String,
+        tag: String,
+    ) {
+        let ip = format!(
+            "10.{}.{}.{}",
+            rand::random::<u8>(),
+            rand::random::<u8>(),
+            rand::random::<u8>()
+        );
+        let location_of = |res: &TestResponse| {
+            res.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let base = format!(
+            "/upstream/microsoft/authorize?client_id={client_id}&redirect_uri={}&state=app-state-1",
+            urlencoding::encode(APP_REDIRECT)
+        );
+
+        // A public client without PKCE is refused at the start, as `/authorize` refuses it: the
+        // browser goes back to the app with the error and never reaches the provider.
+        let res = call(&app, &base, None, &ip, None).await;
+        let loc = location_of(&res);
+        assert!(
+            loc.starts_with(&format!("{APP_REDIRECT}?error=invalid_request")),
+            "{loc}"
+        );
+        assert!(loc.contains("state=app-state-1"), "{loc}");
+        assert!(!loc.contains("code="), "{loc}");
+
+        // A scope outside the client's allowlist is refused the same way.
+        let uri = format!(
+            "{base}&code_challenge={CHALLENGE}&code_challenge_method=S256&scope=openid%20admin"
+        );
+        let loc = location_of(&call(&app, &uri, None, &ip, None).await);
+        assert!(
+            loc.starts_with(&format!("{APP_REDIRECT}?error=invalid_scope")),
+            "{loc}"
+        );
+        // Only S256 is accepted.
+        let uri = format!("{base}&code_challenge={CHALLENGE}&code_challenge_method=plain");
+        let loc = location_of(&call(&app, &uri, None, &ip, None).await);
+        assert!(
+            loc.starts_with(&format!("{APP_REDIRECT}?error=invalid_request")),
+            "{loc}"
+        );
+
+        // PKCE, a scope the client has and a nonce: on to the provider.
+        let sign_in = |nonce: &'static str| {
+            let (app, stub, ip, client_id, tag) = (
+                app.clone(),
+                stub.clone(),
+                ip.clone(),
+                client_id.clone(),
+                tag.clone(),
+            );
+            async move {
+                let s = start(
+                    &app,
+                    &client_id,
+                    &ip,
+                    &format!("&scope=openid&nonce={nonce}"),
+                    None,
+                )
+                .await;
+                *stub.claims.lock().unwrap() = json!({
+                    "sub": format!("sub-tp-{tag}"),
+                    "email": format!("ups-{tag}-new@example.invalid"),
+                    "email_verified": true, "name": "Dr Third", "nonce": s.nonce,
+                });
+                call(
+                    &app,
+                    &callback_uri(&s.state_id, "good-code"),
+                    Some(&s.cookie),
+                    &ip,
+                    None,
+                )
+                .await
+            }
+        };
+
+        // The person has not consented: no code. The browser goes to the hosted sign-in page
+        // with the request, where the consent step runs.
+        let res = sign_in("app-nonce-1").await;
+        assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+        let loc = location_of(&res);
+        assert!(loc.starts_with("/universal-login?"), "{loc}");
+        let q = query_of(&format!("http://localhost{loc}"));
+        assert_eq!(q["client_id"], client_id);
+        assert_eq!(q["scope"], "openid");
+        assert_eq!(q["code_challenge"], CHALLENGE);
+        assert_eq!(q["nonce"], "app-nonce-1");
+        assert_eq!(q["state"], "app-state-1");
+        assert!(!loc.contains("code="), "{loc}");
+
+        // After the person consents, the same sign-in ends in a code that carries the app's PKCE
+        // challenge, nonce and state.
+        let user = state
+            .storage
+            .users()
+            .get_by_email(&format!("ups-{tag}-new@example.invalid"))
+            .await
+            .unwrap()
+            .expect("the sign-in created the account");
+        state
+            .storage
+            .consent()
+            .grant(&lullaby_common::UserConsent {
+                user_id: user.id,
+                client_id: client_id.clone(),
+                scopes: vec!["openid".to_string()],
+                granted_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        let res = sign_in("app-nonce-2").await;
+        let loc = location_of(&res);
+        assert!(loc.starts_with(&format!("{APP_REDIRECT}?code=")), "{loc}");
+        let q = query_of(&loc);
+        assert_eq!(q["state"], "app-state-1");
+        let code = state
+            .storage
+            .codes()
+            .get(&q["code"])
+            .await
+            .unwrap()
+            .expect("code");
+        assert_eq!(code.scopes, vec!["openid".to_string()]);
+        assert_eq!(code.code_challenge.as_deref(), Some(CHALLENGE));
+        assert_eq!(code.code_challenge_method.as_deref(), Some("S256"));
+        assert_eq!(code.nonce.as_deref(), Some("app-nonce-2"));
+
+        // `prompt=consent` asks again, even though the scopes were granted.
+        let s = start(&app, &client_id, &ip, "&scope=openid&prompt=consent", None).await;
+        *stub.claims.lock().unwrap() = json!({
+            "sub": format!("sub-tp-{tag}"),
+            "email": format!("ups-{tag}-new@example.invalid"),
+            "email_verified": true, "name": "Dr Third", "nonce": s.nonce,
+        });
+        let res = call(
+            &app,
+            &callback_uri(&s.state_id, "good-code"),
+            Some(&s.cookie),
+            &ip,
+            None,
+        )
+        .await;
+        assert!(
+            location_of(&res).starts_with("/universal-login?"),
+            "{}",
+            location_of(&res)
+        );
     }
 
     async fn cleanup_users(state: &AppState, tag: &str) {
@@ -1783,7 +2088,7 @@ mod tests {
         let email_for = |suffix: &str| format!("ups-{tag}-{suffix}@example.invalid");
         let mut created: Vec<Uuid> = Vec::new();
         let auth_uri = format!(
-            "/upstream/microsoft/authorize?client_id={client_id}&redirect_uri={}",
+            "/upstream/microsoft/authorize?client_id={client_id}&redirect_uri={}&code_challenge={CHALLENGE}&code_challenge_method=S256",
             urlencoding::encode(APP_REDIRECT)
         );
 
