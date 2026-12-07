@@ -162,6 +162,11 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- New passwords are checked against the 3,000 most common passwords (SecLists `10k-most-common.txt`, MIT), up from
+  about 100, so more passwords are refused at sign-up, password change, reset and when an administrator creates an
+  account. The check is case-insensitive and needs no network. It runs only when a password is set: passwords already
+  set keep working at sign-in until they are changed. Source, commit and licence:
+  `crates/common/src/data/README.md`, `THIRD_PARTY_LICENSES.md`. ASVS 6.2.4 is now met.
 - **Console sidebar: three tabs and a quick search.** The sidebar's list is split into a strip of three tabs under the
   logo. Console holds Overview, People, Apps and Deployment; Security holds Security and Activity; You holds the
   account pages as a plain list. The current tab is a pill with its name that slides to the next; the tab follows the

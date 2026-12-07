@@ -1,6 +1,6 @@
 # Third-party licences
 
-Code copied into this repository from other projects. Dependencies installed through Cargo or npm carry their own
+Code and data copied into this repository from other projects. Dependencies installed through Cargo or npm carry their own
 licences in their packages and are not listed here.
 
 ## shadcn/ui
@@ -275,3 +275,32 @@ the account center, installed as the `@fontsource-variable/jetbrains-mono` packa
 (variable weight). Copyright 2020 The JetBrains Mono Project Authors. Licensed under the SIL Open Font License, Version
 1.1: https://openfontlicense.org/open-font-license-official-text/ (the package ships the full text in its `LICENSE`
 file).
+
+## SecLists
+
+SecLists — https://github.com/danielmiessler/SecLists — the first 3,000 lines of
+`Passwords/Common-Credentials/10k-most-common.txt` at commit `913b327317496d062bcc7cace524aaad8a693be2`, stored as
+`crates/common/src/data/common-passwords.txt` (see `crates/common/src/data/README.md`). The text below is the
+repository's `LICENSE`.
+
+MIT License
+
+Copyright (c) 2018 Daniel Miessler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

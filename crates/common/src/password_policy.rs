@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::LazyLock;
 
 /// What to do with a password that appears in a known data breach
 /// (Have I Been Pwned range API, k-anonymity).
@@ -117,7 +119,7 @@ impl PasswordPolicy {
             violations.push("Password must contain at least one special character".to_string());
         }
 
-        // L1: Check against common passwords (top 100 most breached)
+        // L1 (ASVS 6.2.4): check against the 3,000 most common passwords
         if is_common_password(password) {
             violations.push(
                 "This password is too common. Please choose a more unique password.".to_string(),
@@ -194,67 +196,93 @@ impl PasswordHistory {
     }
 }
 
-/// L1: Check if a password is in the top common passwords list.
-/// This is a lightweight in-memory check against the most commonly breached passwords.
-/// For production, consider integrating with the Have I Been Pwned Passwords API (k-anonymity model).
+/// Entries that were refused before the data file existed; kept so nothing refused becomes allowed.
+const BUILT_IN_COMMON_PASSWORDS: &[&str] = &[
+    "password",
+    "123456",
+    "12345678",
+    "qwerty",
+    "abc123",
+    "monkey",
+    "1234567",
+    "letmein",
+    "trustno1",
+    "dragon",
+    "baseball",
+    "iloveyou",
+    "master",
+    "sunshine",
+    "ashley",
+    "michael",
+    "shadow",
+    "123123",
+    "654321",
+    "superman",
+    "qazwsx",
+    "password1",
+    "password123",
+    "welcome",
+    "hello",
+    "charlie",
+    "donald",
+    "admin",
+    "qwerty123",
+    "1q2w3e4r",
+    "123456789",
+    "1234567890",
+    "000000",
+    "111111",
+    "121212",
+    "123321",
+    "666666",
+    "696969",
+    "football",
+    "access",
+    "flower",
+    "hottie",
+    "loveme",
+    "pepper",
+    "robert",
+    "starwars",
+    "whatever",
+    "zaq1zaq1",
+    "princess",
+    "passw0rd",
+    "p@ssw0rd",
+    "p@ssword",
+    "pass1234",
+];
+
+/// The 3,000 most common passwords (SecLists `10k-most-common.txt`, first 3,000 lines), one per line.
+/// Provenance and licence: `data/README.md` and `THIRD_PARTY_LICENSES.md`.
+const COMMON_PASSWORDS_DATA: &str = include_str!("data/common-passwords.txt");
+
+/// The data file merged with the built-in entries, lowercased, built once at first use.
+fn common_passwords() -> &'static HashSet<String> {
+    static SET: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        COMMON_PASSWORDS_DATA
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .chain(BUILT_IN_COMMON_PASSWORDS.iter().copied())
+            .map(str::to_lowercase)
+            .collect()
+    });
+    &SET
+}
+
+/// Number of distinct entries in the common-password set.
+#[cfg(test)]
+fn common_password_count() -> usize {
+    common_passwords().len()
+}
+
+/// ASVS 6.2.4: is the password in the common-password set? The password is lowercased
+/// (`str::to_lowercase`, Unicode-aware) and looked up whole; there is no trimming or other change.
+/// A check is one hash lookup; the set is built on first use. The Have I Been Pwned range check is
+/// separate and covers more, but it fails open on a timeout, so this list does not depend on it.
 fn is_common_password(password: &str) -> bool {
-    const COMMON_PASSWORDS: &[&str] = &[
-        "password",
-        "123456",
-        "12345678",
-        "qwerty",
-        "abc123",
-        "monkey",
-        "1234567",
-        "letmein",
-        "trustno1",
-        "dragon",
-        "baseball",
-        "iloveyou",
-        "master",
-        "sunshine",
-        "ashley",
-        "michael",
-        "shadow",
-        "123123",
-        "654321",
-        "superman",
-        "qazwsx",
-        "password1",
-        "password123",
-        "welcome",
-        "hello",
-        "charlie",
-        "donald",
-        "admin",
-        "qwerty123",
-        "1q2w3e4r",
-        "123456789",
-        "1234567890",
-        "000000",
-        "111111",
-        "121212",
-        "123321",
-        "666666",
-        "696969",
-        "football",
-        "access",
-        "flower",
-        "hottie",
-        "loveme",
-        "pepper",
-        "robert",
-        "starwars",
-        "whatever",
-        "zaq1zaq1",
-        "princess",
-        "passw0rd",
-        "p@ssw0rd",
-        "p@ssword",
-        "pass1234",
-    ];
-    let lower = password.to_lowercase();
-    COMMON_PASSWORDS.contains(&lower.as_str())
+    common_passwords().contains(&password.to_lowercase())
 }
 
 #[cfg(test)]
@@ -333,6 +361,58 @@ mod tests {
             serde_json::to_value(BreachCheckMode::Enforce).unwrap(),
             serde_json::json!("enforce")
         );
+    }
+
+    // ASVS 6.2.4: the 3,000 most common passwords, from `data/common-passwords.txt`.
+
+    #[test]
+    fn refuses_entries_deep_in_the_common_password_list() {
+        // Lines 500, 1500 and 2900 of the data file; none is in the built-in list.
+        for pw in ["buffalo", "chandler", "focus"] {
+            assert!(is_common_password(pw), "{pw} should be common");
+        }
+        let policy = PasswordPolicy {
+            require_uppercase: false,
+            require_digit: false,
+            ..Default::default()
+        };
+        // Entries at or above the default minimum length of 8 reach the common check.
+        for pw in ["chandler", "mercedes", "thunder1"] {
+            if pw.len() >= policy.min_length {
+                let r = policy.validate(pw).expect_err(pw);
+                assert!(r.iter().any(|v| v.contains("too common")), "{pw}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn common_password_check_ignores_case() {
+        for pw in ["Chandler", "CHANDLER", "BuFfAlO"] {
+            assert!(is_common_password(pw), "{pw} should be common");
+        }
+    }
+
+    #[test]
+    fn common_password_set_holds_at_least_3000_distinct_entries() {
+        assert!(
+            common_password_count() >= 3000,
+            "{}",
+            common_password_count()
+        );
+    }
+
+    #[test]
+    fn strong_random_password_is_not_common() {
+        assert!(!is_common_password("k7#Vq9-Lm2xRt4Zp"));
+        assert!(PasswordPolicy::default().validate("Xv9kQ2mLp7Rt").is_ok());
+    }
+
+    #[test]
+    fn every_built_in_common_password_is_still_refused() {
+        for pw in BUILT_IN_COMMON_PASSWORDS {
+            assert!(is_common_password(pw), "{pw} must stay refused");
+            assert!(is_common_password(&pw.to_uppercase()), "{pw} upper");
+        }
     }
 
     // --- Adversarial / edge-case tests ---
