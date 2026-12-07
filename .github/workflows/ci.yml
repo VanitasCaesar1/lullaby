@@ -23,9 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
         with:
-          toolchain: 1.95.0
           components: rustfmt, clippy
       - run: cargo fmt --all --check
 
@@ -33,9 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
         with:
-          toolchain: 1.95.0
           components: rustfmt, clippy
       # samael (SAML) links libxmlsec1 and generates its bindings with bindgen.
       - name: Install SAML build libraries
@@ -63,9 +61,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
         with:
-          toolchain: 1.95.0
           components: rustfmt, clippy
       # samael (SAML) links libxmlsec1 and generates its bindings with bindgen. redis-server: the
       # API tests that need a real cache start a private one each (test_support::test_redis), and
@@ -135,9 +132,7 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
       - name: Install SAML build libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxml2-dev libxmlsec1-dev libclang-dev clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -189,9 +184,7 @@ jobs:
       E2E_PG: postgres://postgres:postgres@localhost:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
       - name: Install build and test tools
         run: |
           sudo apt-get update
@@ -241,9 +234,7 @@ jobs:
       E2E_RETRIES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
       - name: Install build and test tools
         run: |
           sudo apt-get update
@@ -273,7 +264,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Only builds the cargo-audit tool, which may need a newer Rust than the project's 1.95.
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master: installs the `toolchain` input
         with:
           toolchain: stable
       # rust-cache also caches ~/.cargo/bin, so cargo-audit is reinstalled only on a miss
@@ -329,9 +320,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the toolchain is the input below, not the ref
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
       # samael (SAML) links libxmlsec1 and generates its bindings with bindgen.
       - name: Install SAML build libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxml2-dev libxmlsec1-dev libclang-dev clang
