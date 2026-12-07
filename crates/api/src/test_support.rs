@@ -413,6 +413,11 @@ async fn build_test_state(
             60,
         )),
         developer_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named("developer", 600, 60)),
+        account_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named(
+            "account",
+            ratelimit::ACCOUNT_REQUESTS_PER_MINUTE,
+            60,
+        )),
         developer_credential_rate_limiter: Arc::new(ratelimit::AdminRateLimiter::named(
             "developer_cred",
             120,

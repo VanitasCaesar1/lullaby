@@ -3,7 +3,7 @@
 use axum::{
     extract::{Request, State},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use lullaby_storage::CacheStore;
 use std::collections::HashMap;
@@ -240,6 +240,7 @@ pub fn spawn_fallback_cleanup(
     events: std::sync::Arc<AdminRateLimiter>,
     developer: std::sync::Arc<AdminRateLimiter>,
     developer_credential: std::sync::Arc<AdminRateLimiter>,
+    account: std::sync::Arc<AdminRateLimiter>,
 ) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -251,6 +252,7 @@ pub fn spawn_fallback_cleanup(
             events.cleanup().await;
             developer.cleanup().await;
             developer_credential.cleanup().await;
+            account.cleanup().await;
         }
     });
 }
@@ -258,7 +260,6 @@ pub fn spawn_fallback_cleanup(
 /// `429 rate_limited` with `retry_after` and `Retry-After` (RFC 6585): the seconds until the
 /// current window ends.
 pub(crate) fn too_many(retry_after: u64) -> Response {
-    use axum::response::IntoResponse;
     crate::error::ApiError::from_code(
         crate::error::ErrorCode::RateLimited,
         "Too many requests. Try again later.",
@@ -528,6 +529,37 @@ pub async fn events_rate_limit_middleware(
     {
         tracing::warn!("Event feed rate limit exceeded");
         return Err(too_many(state.events_rate_limiter.retry_after_secs()));
+    }
+    Ok(next.run(request).await)
+}
+
+/// Requests a signed-in account may make to the account routes in a minute. A hosted page or the
+/// account center loads in a burst of a handful of requests and nothing polls, so 600 (ten a
+/// second) is never reached by a person and still stops a token that floods.
+pub const ACCOUNT_REQUESTS_PER_MINUTE: usize = 600;
+
+/// The limit on the signed-in routes: [`ACCOUNT_REQUESTS_PER_MINUTE`] per account (`account`,
+/// keyed by user id), so one person behind a shared address does not use up the others' budget
+/// and one token cannot flood from many addresses. It must sit inside `auth_middleware` (added
+/// before it, so it runs after it): the user id is the `Uuid` extension authentication inserts,
+/// and a request that authentication refuses never reaches it, so it spends nobody's budget.
+pub async fn account_rate_limit_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, Response> {
+    let Some(user_id) = request.extensions().get::<uuid::Uuid>().copied() else {
+        // Authentication always sets it; without it there is no account to count.
+        tracing::error!("Account rate limit ran before authentication");
+        return Err(crate::error::ApiError::internal().into_response());
+    };
+    if !state
+        .account_rate_limiter
+        .check_shared(&state.cache, &user_id.to_string())
+        .await
+    {
+        tracing::warn!("Account rate limit exceeded");
+        return Err(too_many(state.account_rate_limiter.retry_after_secs()));
     }
     Ok(next.run(request).await)
 }
