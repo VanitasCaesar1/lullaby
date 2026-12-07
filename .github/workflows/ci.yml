@@ -162,7 +162,10 @@ jobs:
   browser-pr:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A shard takes 14-17 minutes on a normal run, nearly all of it setup: apt fetching Playwright's system libraries
+    # (about 170 MB) from the Ubuntu mirror takes 8-10 of them. The suite itself takes 1-2 minutes. The limit only stops
+    # a hung job, so it leaves room for a slow mirror.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
