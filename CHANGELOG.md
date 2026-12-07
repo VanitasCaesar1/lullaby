@@ -341,6 +341,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 - Docs: [Cryptography](site/content/docs/reference/cryptography.mdx), the cryptographic inventory: every key and
   secret Lullaby holds (algorithm, what it protects, where it lives, rotation and destruction), the values it keeps only
   as hashes, the algorithms it accepts from others, transport, libraries and known weak points (ASVS 11.1.2).
+- `SECURITY.md`, "Vulnerable dependencies": how advisories in our dependencies are found, the 7, 30 and 90-day
+  remediation clocks by severity, how a waiver is recorded and dropped, and how quickly routine updates are taken
+  (ASVS 15.1.1).
 - Docs: [Costly operations](site/content/docs/operations/costly-operations.mdx) lists every operation that takes time,
   memory, outbound calls or money, what bounds each one, how a response stays inside a client's timeout, what to set in
   the reverse proxy, and the open gaps (ASVS 15.1.3).

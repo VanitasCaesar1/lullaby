@@ -26,6 +26,24 @@ on the repository and credit you unless you ask us not to.
   problem rated medium or higher.
 - We disclose no later than 90 days after your report, sooner once a fix is out, unless we agree otherwise with you.
 
+## Vulnerable dependencies
+
+The same clock applies when the problem is in a library or image we ship rather than in our own code.
+
+- **Finding them.** Dependabot security alerts and updates cover the Rust crates, the npm packages, the GitHub Actions
+  and the container images. `cargo audit` runs on every pull request and push, and a known advisory fails the build.
+  Each release publishes an SPDX SBOM of its image, attested to it, so a deployment can check its own copy.
+- **Fixing them.** We rate the advisory for how Lullaby uses the library, then take the fixed version within 7 days
+  for a critical problem, 30 days for a high one and 90 days for the rest.
+- **When there is no fix to take.** Some advisories sit in a library we reach only through another one that hasn't
+  moved yet. We record each one, in `.cargo/audit.toml` for a Rust crate and in the Dependabot alert's dismissal note
+  otherwise: why it doesn't reach a secret or a request in the way the advisory describes, what we did to narrow it,
+  and the condition for dropping the waiver. We re-read the waivers
+  before every release and drop each one as soon as its condition is met. An advisory we can't argue away that way is
+  fixed by patching, replacing or removing the library.
+- **Keeping up generally.** Dependabot opens update pull requests weekly. Minor and patch updates are reviewed and merged
+  within 30 days; a major update within 90 days, or closed with the reason we're staying behind.
+
 ## Safe harbour
 
 We will not take legal action against research done in good faith under this policy: tested against your own
