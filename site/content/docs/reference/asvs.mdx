@@ -39,7 +39,7 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V3 Web frontend security | 19 | 8 | 4 | 5 | 0 | 2 |
 | V4 API and web service | 10 | 1 | 2 | 0 | 0 | 7 |
 | V5 File handling | 9 | 5 | 2 | 0 | 1 | 1 |
-| V6 Authentication | 35 | 18 | 6 | 8 | 3 | 0 |
+| V6 Authentication | 35 | 19 | 6 | 8 | 2 | 0 |
 | V7 Session management | 18 | 11 | 2 | 5 | 0 | 0 |
 | V8 Authorization | 7 | 6 | 0 | 1 | 0 | 0 |
 | V9 Self-contained tokens | 7 | 5 | 0 | 2 | 0 | 0 |
@@ -51,10 +51,10 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **117** | **38** | **58** | **8** | **32** |
+| **All** | **253** | **118** | **38** | **58** | **7** | **32** |
 
 
-Of the 221 requirements that apply, 52.9 percent are met. Counting met, untested rows as well, 70.1 percent have a control in place.
+Of the 221 requirements that apply, 53.4 percent are met. Counting met, untested rows as well, 70.6 percent have a control in place.
 
 ## Known gaps
 
@@ -69,7 +69,6 @@ These come from the December 2026 security review. Each is a gap or a partial co
 
 Writing this page turned up more weak points. They are in the tables with the rest.
 
-- 6.5.2: backup codes are stored as an unsalted SHA-256 of an 8-character code.
 - 3.4.2: with no origin configured, CORS answers `*` (without credentials). A public bind refuses that at boot.
 - 10.4.10: the revocation endpoints take the token alone, without client authentication.
 - 10.4.2: reuse of an authorization code is refused, but tokens already issued from it stay valid.
@@ -209,7 +208,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **6.4.3** (L2) Password reset does not bypass multi-factor | A reset by phone or email holds the account's factors for 72 hours with notices and a cancel link; a backup code or app code cancels the hold | `handlers/recovery_hold_tests.rs::phone_and_email_reset_the_password_and_hold_the_factors`<br />`handlers/recovery_hold_tests.rs::the_hold_removes_the_factors_after_72_hours` | met |
 | **6.4.4** (L2) Lost factors are recovered with identity proof at enrolment level | The recovery ladder counts proofs again at completion and removes factors only after the hold | `handlers/recovery_hold_tests.rs::complete_counts_the_rungs_again_against_the_account_as_it_is_now` | met |
 | **6.5.1** (L2) Codes and TOTP are single-use | Backup codes, TOTP steps (`totp_last_step`) and email and phone codes are consumed once and bound to their purpose | `handlers/mfa_writers_tests.rs::two_concurrent_uses_of_one_backup_code_succeed_once`<br />`handlers/totp_setup_tests.rs::an_authenticator_code_is_accepted_once` | met |
-| **6.5.2** (L2) Backup codes are stored as salted slow hashes | `hash_backup_code` in `crates/auth/src/totp.rs` is an unsalted SHA-256 of an 8-character code (about 41 bits) | `auth/src/totp.rs::backup_code_hash_deterministic` | gap |
+| **6.5.2** (L2) Backup codes are stored as salted slow hashes | Each code set is hashed with Argon2id (m=19,456 KiB, t=2, p=1) under one random salt per set, stored as PHC strings inside the sealed column; one sign-in attempt costs one Argon2 run, behind the password Argon2 semaphore. Rows made before this release keep the unsalted SHA-256 format until the user regenerates | `auth/src/totp.rs::new_hashes_are_salted_per_set`<br />`auth/src/totp.rs::verifying_runs_argon2_once_however_many_codes_are_left`<br />`auth/src/totp.rs::legacy_unsalted_rows_still_verify`<br />`handlers/mfa_writers_tests.rs::two_concurrent_uses_of_one_backup_code_succeed_once`<br />`handlers/mfa_writers_tests.rs::the_same_code_for_two_users_stores_different_hashes` | met |
 | **6.5.3** (L2) Codes and seeds come from a CSPRNG | `OsRng` for backup codes and SMS codes; `thread_rng` (a CSPRNG) for email codes; `totp-rs` `gen_secret` for seeds | `auth/src/totp.rs::backup_codes_unique` | met |
 | **6.5.4** (L2) Codes have at least 20 bits of entropy | Six-digit codes and 8-character backup codes | `auth/src/totp.rs::backup_code_format` | met |
 | **6.5.5** (L2) Codes and links have a defined lifetime | Email and SMS codes expire with their cache TTL; link tokens expire in storage; TOTP steps last 30 seconds; only the link-token expiry has a test | `storage/tests/one_time_tokens.rs::expired_tokens_cannot_be_consumed` | met, untested |

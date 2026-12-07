@@ -240,6 +240,12 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- Backup codes were stored as an unsalted SHA-256 of an 8-character code, so a copy of the database let anyone
+  recover every user's codes offline with one precomputation (ASVS 6.5.2). New code sets are hashed with Argon2id
+  (m=19,456 KiB, t=2, p=1) under one random salt per set, and a sign-in attempt costs one Argon2 run, behind the same
+  concurrency limit as password hashing. Codes made before this release keep working until regenerated (they cannot
+  be rehashed); ask users to regenerate to move them to the new format. The stored entries are now PHC strings in the
+  same `users.backup_codes` column; no migration.
 - LDAP applies its `[ldap.tls]` settings. `ca_cert_path` and `danger_accept_invalid_certs` were read but never used:
   a private CA was ignored, so its directory could not be verified. The CA file's certificates are now trusted in
   addition to the system roots, and a file that cannot be read or holds no certificate is refused with a clear error.

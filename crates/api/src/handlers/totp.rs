@@ -1,5 +1,5 @@
 use axum::{extract::State, Extension, Json};
-use lullaby_core::{generate_backup_codes, hash_backup_code, TotpService};
+use lullaby_core::{generate_backup_codes, hash_backup_codes_async, TotpService};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -105,7 +105,7 @@ pub(crate) async fn consume_second_factor(
             return Ok(true);
         }
     }
-    if let Some(idx) = lullaby_core::verify_backup_code(code, &user.backup_codes) {
+    if let Some(idx) = lullaby_core::verify_backup_code_async(code, &user.backup_codes).await? {
         let stored_hash = user.backup_codes.remove(idx);
         return state
             .storage
@@ -411,7 +411,7 @@ pub(super) async fn enable_for(
 
     // Generate backup codes
     let backup_codes = generate_backup_codes(10);
-    let hashed_codes: Vec<String> = backup_codes.iter().map(|c| hash_backup_code(c)).collect();
+    let hashed_codes = hash_backup_codes_async(backup_codes.clone()).await?;
 
     // Enable TOTP, but only while the stored secret is still the one just verified (an app the
     // owner removed or replaced since this request read the row is not switched back on), still

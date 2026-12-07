@@ -171,6 +171,13 @@ curl -X POST http://localhost:3005/2fa/backup/regenerate \
 
 > ⚠️ **Store these safely!** They're shown only once.
 
+Lullaby stores each set of codes as Argon2id hashes (19,456 KiB of memory, 2 passes, 1 lane) under one random salt per
+set, inside the encrypted `users.backup_codes` column. Checking a code costs one Argon2 run however many codes are
+left, and it shares the limit on concurrent Argon2 work with password sign-ins. Codes made before this release were
+stored as an unsalted SHA-256. They still work, once each, until the user regenerates them; Lullaby cannot rehash
+them because it keeps no plaintext. Operators who want every account on the salted format can ask users to
+regenerate their codes. Regenerating always writes the salted format.
+
 ### Use a Backup Code
 
 At sign-in, instead of the authenticator code:

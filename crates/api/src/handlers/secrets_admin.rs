@@ -304,7 +304,7 @@ mod tests {
         );
         user.totp_secret = Some(secret.clone());
         user.totp_enabled = true;
-        user.backup_codes = vec![lullaby_core::hash_backup_code(backup_code)];
+        user.backup_codes = vec![lullaby_core::legacy_hash_backup_code(backup_code)];
         legacy.users().create(&user).await.unwrap();
         let token = state
             .jwt_service

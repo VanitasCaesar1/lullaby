@@ -154,7 +154,7 @@ impl Fx {
             .unwrap();
         u.totp_secret = Some(secret.clone());
         u.totp_enabled = true;
-        u.backup_codes = vec![lullaby_core::hash_backup_code("backup-code-1")];
+        u.backup_codes = vec![lullaby_core::legacy_hash_backup_code("backup-code-1")];
         self.state.storage.users().update(&u).await.unwrap();
         self.state
             .storage

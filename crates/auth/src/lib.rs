@@ -51,7 +51,10 @@ pub use password::PasswordService;
 pub use pkce::{generate_code_challenge, generate_code_verifier, verify_pkce};
 pub use saml_keys::SamlKeys;
 pub use sms::{OtpCheck, SmsService};
-pub use totp::{generate_backup_codes, hash_backup_code, verify_backup_code, TotpService};
+pub use totp::{
+    generate_backup_codes, hash_backup_codes, hash_backup_codes_async, legacy_hash_backup_code,
+    verify_backup_code, verify_backup_code_async, TotpService,
+};
 pub use upstream_oidc::{
     all_claims, backdate_cached_discovery, claim_value, is_https_issuer, is_microsoft_multi_tenant,
     microsoft_tenant_issuer, ExtraClaims, ManualEndpoints, PkceCodes, ProviderQuirks,

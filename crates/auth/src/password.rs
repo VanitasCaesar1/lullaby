@@ -35,7 +35,7 @@ const MAX_STORED_P_COST: u32 = 8;
 /// returns `Ok(false)`), so a bad row never turns a sign-in into a 500 and never costs more than
 /// parsing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HashRefusal {
+pub(crate) enum HashRefusal {
     /// Not a PHC string (empty, truncated, another scheme such as bcrypt).
     InvalidFormat,
     /// A PHC string for something other than Argon2id, Argon2i or Argon2d.
@@ -59,7 +59,7 @@ impl HashRefusal {
 }
 
 /// Parse a stored hash and check it against the allow-list, before anything expensive runs.
-fn parse_stored(hash: &str) -> std::result::Result<PasswordHash<'_>, HashRefusal> {
+pub(crate) fn parse_stored(hash: &str) -> std::result::Result<PasswordHash<'_>, HashRefusal> {
     let parsed = PasswordHash::new(hash).map_err(|_| HashRefusal::InvalidFormat)?;
     if !matches!(
         parsed.algorithm.as_str(),
@@ -102,10 +102,24 @@ fn hash_permits() -> Arc<Semaphore> {
         .clone()
 }
 
-fn hasher() -> Result<Argon2<'static>> {
+pub(crate) fn hasher() -> Result<Argon2<'static>> {
     let params = Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, None)
         .map_err(|e| Error::Internal(format!("Invalid Argon2 parameters: {}", e)))?;
     Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+/// Run one CPU-bound Argon2 job on the blocking pool behind the global Argon2 semaphore, the
+/// same limit password sign-ins use, so another caller of Argon2 (backup codes) cannot starve them.
+pub(crate) async fn run_hashing<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let _permit = hash_permits()
+        .acquire_owned()
+        .await
+        .map_err(|e| Error::Internal(format!("Hash semaphore closed: {}", e)))?;
+    tokio::task::spawn_blocking(job)
+        .await
+        .map_err(|e| Error::Internal(format!("Hash task panicked: {}", e)))
 }
 
 pub struct PasswordService;
