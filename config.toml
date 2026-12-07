@@ -6,6 +6,8 @@
 [server]
 host = "127.0.0.1"           # HOST overrides; a container listens on 0.0.0.0 (the Dockerfile sets it)
 port = 3005                  # PORT overrides
+request_timeout_secs = 30    # a request must have its response head ready by then (1 to 600); streamed bodies are not cut
+max_body_bytes = 65536       # largest request body of an ordinary route (1024 to 8388608); upload, SAML and SCIM routes keep larger ceilings
 
 [jwt]
 issuer = "http://localhost:3005"      # JWT_ISSUER overrides; the public https origin in production

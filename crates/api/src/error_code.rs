@@ -444,6 +444,7 @@ error_codes! {
     PasswordChangeUnavailable = "password_change_unavailable", SERVICE_UNAVAILABLE, false, Hosted, "The password-change token could not be stored; try again shortly.";
     PasswordExpired = "password_expired", FORBIDDEN, false, Hosted, "The password has expired and must be reset.";
     PasswordLoginDisabled = "password_login_disabled", FORBIDDEN, false, Hosted, "The organization has turned password sign-in off.";
+    PayloadTooLarge = "payload_too_large", PAYLOAD_TOO_LARGE, false, Reserved, "The request body is over the limit for its route (server.max_body_bytes, or the larger ceiling of an upload, SAML or SCIM route).";
     PasswordPolicy = "password_policy", BAD_REQUEST, false, Hosted, "The new password breaks the password policy or is a known-breached password; the message lists the rules joined with \";\".";
     PasswordRequired = "password_required", BAD_REQUEST, false, Hosted, "A password must be set before the signup can finish.";
     PasswordReused = "password_reused", BAD_REQUEST, false, Hosted, "The new password is the same as the current one.";
@@ -485,6 +486,7 @@ error_codes! {
     RegistrationDisabled = "registration_disabled", NOT_FOUND, false, Hosted, "Direct password registration is switched off; sign up with an emailed code.";
     RegistrationFailed = "registration_failed", BAD_REQUEST, false, Account, "Passkey registration could not be completed.";
     RequestNotSupported = "request_not_supported", FOUND, false, Reserved, "OAuth redirect error: the request object is not supported; never a JSON body.";
+    RequestTimeout = "request_timeout", REQUEST_TIMEOUT, false, Reserved, "The request took longer than server.request_timeout_secs to produce its response head.";
     ReservedName = "reserved_name", BAD_REQUEST, false, Admin, "Scope names starting with org: are reserved.";
     ReservedSlug = "reserved_slug", BAD_REQUEST, false, Admin, "That slug is reserved: it names a template role or starts with custom.";
     ResetLinkExpired = "reset_link_expired", GONE, false, Hosted, "A password-reset link has expired.";

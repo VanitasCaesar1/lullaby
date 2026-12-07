@@ -623,6 +623,8 @@ These are sent only by the layer that answers a request no handler took (a bodil
 | `interaction_required` | 302 | OAuth redirect error: the user must interact (for example a second factor); never a JSON body. |
 | `method_not_allowed` | 405 | Bodiless 405 (reserved). |
 | `not_found` | 404 | Bodiless 404 (reserved). |
+| `payload_too_large` | 413 | The request body is over the limit for its route (server.max_body_bytes, or the larger ceiling of an upload, SAML or SCIM route). |
 | `request_not_supported` | 302 | OAuth redirect error: the request object is not supported; never a JSON body. |
+| `request_timeout` | 408 | The request took longer than server.request_timeout_secs to produce its response head. |
 | `service_unavailable` | 503 | Bodiless 503 (reserved). |
 | `unauthorized` | 401 | Bodiless 401 from middleware (reserved: never sent by a handler). |

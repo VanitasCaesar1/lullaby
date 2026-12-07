@@ -63,6 +63,8 @@ pub fn test_config() -> Config {
         server: ServerConfig {
             host: "127.0.0.1".to_string(),
             port: 3005,
+            request_timeout_secs: lullaby_common::config::DEFAULT_REQUEST_TIMEOUT_SECS,
+            max_body_bytes: lullaby_common::config::DEFAULT_MAX_BODY_BYTES,
         },
         jwt: JwtConfig {
             access_token_ttl_secs: 900,

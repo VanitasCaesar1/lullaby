@@ -65,6 +65,13 @@ Changes to how a flow behaves, with no switch (before 1.0 they ship without one;
 
 - Apps that send `prompt=consent` now see the consent screen every time, also right after the hosted sign-in, as the
   specification says. `POST /authorize` takes an optional `prompt` field; only `consent` acts there.
+- **Availability, security (ASVS 15.2.2):** a request body over its route's limit is refused with `413` and
+  `{"error": "payload_too_large"}` before the handler runs: 64 KiB for an ordinary route, and larger ceilings for the
+  SAML response, SAML configuration, brand uploads, branding, SCIM and `/internal/*` routes. Before, axum's 2 MiB
+  extractor default applied and a handler could answer `400` for it. A request that has not produced its response head
+  in 30 seconds, including one whose upload is slow, is answered `408` with `{"error": "request_timeout"}`; a streamed
+  response body is not cut. Set both under `[server]` (below). The server still has no header-read timeout: set one in
+  the reverse proxy (`site/content/docs/operations/rate-limiting.mdx`).
 - **SMS pumping, security:** the SMS hourly ceiling now refuses. A code send past `[sms] hourly_ceiling` (default 2000,
   the old constant) answers `429 rate_limited` with `Retry-After` on every route that sends one (phone sign-in and
   sign-up, password reset, recovery, phone change, merge, step-up and account deletion by SMS); a sign-in send used to
@@ -314,6 +321,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Added
 
+- `[server] request_timeout_secs` (default 30, 1 to 600) and `max_body_bytes` (default 65536, 1024 to 8388608), refused
+  at boot when zero or out of range, and the error codes `payload_too_large` (413) and `request_timeout` (408).
 - A benchmark: `scripts/bench.sh` measures requests per second and latency for discovery, the key set, userinfo,
   introspection, the token endpoint and password sign-in; the Benchmark workflow runs it on two refs in one job
   (`site/content/docs/contributing/benchmarks.mdx`).

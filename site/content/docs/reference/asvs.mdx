@@ -48,13 +48,13 @@ A test counts only when its name says what it proves. Where a test proves the bu
 | V12 Secure communication | 9 | 1 | 0 | 6 | 0 | 2 |
 | V13 Configuration | 13 | 3 | 4 | 6 | 0 | 0 |
 | V14 Data protection | 9 | 3 | 1 | 5 | 0 | 0 |
-| V15 Secure coding and architecture | 13 | 4 | 2 | 5 | 2 | 0 |
+| V15 Secure coding and architecture | 13 | 5 | 2 | 4 | 2 | 0 |
 | V16 Security logging and error handling | 16 | 9 | 4 | 3 | 0 | 0 |
 | V17 WebRTC | 7 | 0 | 0 | 0 | 0 | 7 |
-| **All** | **253** | **119** | **38** | **57** | **7** | **32** |
+| **All** | **253** | **120** | **38** | **56** | **7** | **32** |
 
 
-Of the 221 requirements that apply, 53.8 percent are met. Counting met, untested rows as well, 71.0 percent have a control in place.
+Of the 221 requirements that apply, 54.3 percent are met. Counting met, untested rows as well, 71.5 percent have a control in place.
 
 ## Known gaps
 
@@ -74,7 +74,6 @@ Writing this page turned up more weak points. They are in the tables with the re
 - 10.4.2: reuse of an authorization code is refused, but tokens already issued from it stay valid.
 - 11.2.3: RS256 token signing keys are RSA-2048.
 - 13.4.5: `/health/detailed` and `/version` answer without authentication.
-- 15.2.2: no request body limit or request timeout is set beyond Axum's defaults.
 - 15.1.1, 15.1.2, 11.1.2: no dependency remediation policy, SBOM or cryptographic inventory.
 - 6.1.2 and 6.2.11: no list of context-specific words.
 - Several rows are `met, untested` because the handler has no test of its own: the HTTP security headers other than the CSP, the authorization code lifetime, and the breached-password check at registration and change.
@@ -374,7 +373,7 @@ Writing this page turned up more weak points. They are in the tables with the re
 | **15.1.2** (L2) A software inventory or SBOM is maintained | Lockfiles (`Cargo.lock`, `package-lock.json`) exist; no SBOM is generated | none | gap |
 | **15.1.3** (L2) Resource-demanding functions are documented | Argon2 concurrency cap and hash costs in code; rate limits in `operations/rate-limiting.mdx`; no page lists the costly functions | none | partial |
 | **15.2.1** (L1) Components are within remediation time frames | The `audit` job in `.github/workflows/ci.yml` runs `cargo audit`; no equivalent for the `web/`, `packages/` and `site/` npm trees | none | partial |
-| **15.2.2** (L2) Defences against loss of availability | Argon2 permits and a ceiling on stored hash cost, rate tiers, capped counters; no explicit request body limit or request timeout layer beyond Axum's defaults | `auth/src/password.rs::a_stored_hash_with_an_extreme_memory_cost_is_refused_quickly`<br />`ratelimit.rs::without_a_cache_the_process_still_limits` | partial |
+| **15.2.2** (L2) Defences against loss of availability | Argon2 permits and a ceiling on stored hash cost, rate tiers, capped counters; a request body ceiling (`server.max_body_bytes`, 64 KiB, with larger ceilings for the SAML, brand, SCIM and `/internal/*` routes) answered `413`, and a request timeout (`server.request_timeout_secs`, 30 s) answered `408`, both in `crates/api/src/request_limits.rs`. Axum's `serve` has no header-read timeout, so the reverse proxy must set one (`operations/rate-limiting.mdx`) | `auth/src/password.rs::a_stored_hash_with_an_extreme_memory_cost_is_refused_quickly`<br />`ratelimit.rs::without_a_cache_the_process_still_limits`<br />`request_limits_tests.rs::a_body_over_the_limit_is_413_with_the_error_body_and_the_handler_never_runs`<br />`request_limits_tests.rs::a_handler_slower_than_the_timeout_is_408_with_the_error_body`<br />`request_limits_tests.rs::a_streamed_response_is_not_cut_by_the_timeout`<br />`common/src/config.rs::request_limits_default_and_refuse_zero_and_absurd_values` | met |
 | **15.2.3** (L2) Only required functionality is in production | SSO and SCIM have off switches; the binary also serves `/docs` and `/openapi.json` | `scim/middleware_tests.rs::the_flag_off_answers_a_scim_shaped_404_for_everything_under_scim`<br />`handlers/sso_saml_tests/slo.rs::with_sso_switched_off_the_endpoint_does_nothing` | partial |
 | **15.3.1** (L1) Only the required fields are returned | Typed response structs; event feeds without PII for organization keys; key lists without material | `handlers/events_feed_tests.rs::org_feed_has_no_pii`<br />`signing_keys_routes_tests.rs::list_shows_state_and_age_and_never_key_material` | met |
 | **15.3.2** (L2) Backend calls do not follow redirects | Webhooks, log streams, SAML metadata and upstream OIDC never follow redirects; the breach, captcha, domain check, SMS and email provider clients use the library default | `auth/src/net_guard.rs::redirect_not_followed` | partial |
