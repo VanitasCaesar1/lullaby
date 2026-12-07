@@ -337,8 +337,23 @@ jobs:
       # Needs no database: it writes target/oasdiff-ignore.txt from contracts/deprecations.toml.
       - name: Write the ignore file
         run: cargo test -p lullaby-api contracts_tests
+      # A new error code is allowed (reference/compatibility.mdx), and it shows up as a new value of
+      # the `error` enum in every response. Those values pass when this pull request also adds the
+      # code to contracts/errors.json (a reviewed list); every other breaking change fails
+      # (scripts/oasdiff-breaking.jq).
       - name: Compare the OpenAPI documents with the base
         run: |
+          codes() { jq -r '.[].code' | sort; }
+          if git cat-file -e "$BASE_SHA:contracts/errors.json" 2>/dev/null; then
+            git show "$BASE_SHA:contracts/errors.json" | codes > "$RUNNER_TEMP/codes-base"
+          else
+            : > "$RUNNER_TEMP/codes-base"
+          fi
+          codes < contracts/errors.json > "$RUNNER_TEMP/codes-head"
+          comm -13 "$RUNNER_TEMP/codes-base" "$RUNNER_TEMP/codes-head" > "$RUNNER_TEMP/codes-added"
+          if [ -s "$RUNNER_TEMP/codes-added" ]; then
+            echo "::notice::new error codes: $(paste -sd ' ' "$RUNNER_TEMP/codes-added")"
+          fi
           status=0
           for doc in openapi openapi.internal openapi.management; do
             path="packages/auth-client/$doc.json"
@@ -348,7 +363,16 @@ jobs:
             fi
             git show "$BASE_SHA:$path" > "$RUNNER_TEMP/base-$doc.json"
             echo "== $path"
-            oasdiff breaking "$RUNNER_TEMP/base-$doc.json" "$path" --fail-on ERR --err-ignore target/oasdiff-ignore.txt || status=1
+            oasdiff breaking "$RUNNER_TEMP/base-$doc.json" "$path" --format json \
+              --err-ignore target/oasdiff-ignore.txt > "$RUNNER_TEMP/diff-$doc.json"
+            jq --rawfile added "$RUNNER_TEMP/codes-added" -f scripts/oasdiff-breaking.jq \
+              "$RUNNER_TEMP/diff-$doc.json" > "$RUNNER_TEMP/left-$doc.json"
+            left=$(jq length "$RUNNER_TEMP/left-$doc.json")
+            echo "$(jq length "$RUNNER_TEMP/diff-$doc.json") reported, $left breaking after new error codes"
+            if [ "$left" != 0 ]; then
+              jq -r '.[] | "error\t[\(.id)] \(.operation) \(.path)\n\t\(.text)"' "$RUNNER_TEMP/left-$doc.json"
+              status=1
+            fi
           done
           exit $status
 
