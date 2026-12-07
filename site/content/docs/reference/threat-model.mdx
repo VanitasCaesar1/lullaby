@@ -182,10 +182,13 @@ These were found or confirmed in a security review in December 2026. They are op
 they are being fixed.
 
 - **XXE.** Not verified, as noted above.
-- **`rsa` timing advisory (RUSTSEC-2023-0071).** Waived in `.cargo/audit.toml`: the `rsa` crate is used only to sign
-  RS256 access tokens with a local key, and the attack needs an oracle that decrypts attacker-chosen ciphertexts, which
-  this service never offers. `rsa` 0.10 carries the fix; moving to it is planned. Four other advisories are
-  waived in the same file with their own reasoning.
+- **`rsa` timing advisory (RUSTSEC-2023-0071).** Lullaby's own use of `rsa` (signing-key generation, PKCS#8 storage and
+  the JWKS values) is on 0.10, which carries the fix. `rsa` 0.9 stays in `Cargo.lock` through `jsonwebtoken` 10 (it
+  signs RS256 tokens with the local key) and `openidconnect` 4 (it verifies RS256 signatures on upstream ID tokens with
+  the provider's public key), so the advisory is still waived in `.cargo/audit.toml`: the attack needs an oracle that
+  decrypts attacker-chosen ciphertexts, which this service never offers. `jsonwebtoken` 12 uses `rsa` 0.10;
+  `openidconnect` 4.1 does not yet. The waiver goes when both do. Four other advisories are waived in the same file
+  with their own reasoning.
 - **Abuse thresholds.** The values in `crates/common/src/protection.rs` have no production traffic behind them.
 
 ## Reporting a vulnerability

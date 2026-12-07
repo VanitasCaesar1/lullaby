@@ -21,8 +21,8 @@ pub struct RsaKeyPair {
     pub modulus_b64: String,
     pub exponent_b64: String,
     /// Kept so the key can be sealed for the `signing_keys` table (`seal`) and handed to
-    /// `JwtService` (`private_pem`). `RsaPrivateKey` wipes itself on drop.
-    private_key: rsa::RsaPrivateKey,
+    /// `JwtService` (`private_pem`). `PrivateKey` wipes itself on drop.
+    private_key: rsa::PrivateKey,
 }
 
 impl std::fmt::Debug for RsaKeyPair {
@@ -50,12 +50,12 @@ pub enum SealedKeyError {
 impl RsaKeyPair {
     /// Generate a new RSA key pair (in-memory only — legacy)
     pub fn generate() -> Result<Self> {
-        use rand::rngs::OsRng;
-        use rsa::RsaPrivateKey;
+        use getrandom::SysRng;
+        use rsa::PrivateKey;
 
-        // H8: Use OsRng (OS-provided CSPRNG) for cryptographic key generation
+        // H8: Use SysRng (OS-provided CSPRNG) for cryptographic key generation
         let bits = 2048;
-        let private_key = RsaPrivateKey::new(&mut OsRng, bits)
+        let private_key = PrivateKey::new(&mut SysRng, bits)
             .map_err(|e| Error::Validation(format!("Failed to generate RSA key: {}", e)))?;
 
         Self::from_private_key(&private_key)
@@ -64,7 +64,7 @@ impl RsaKeyPair {
     /// Load RSA key pair from PEM files, or generate and save if they don't exist.
     pub fn load_or_generate(private_path: &str, public_path: &str) -> Result<Self> {
         use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
-        use rsa::RsaPrivateKey;
+        use rsa::PrivateKey;
         use std::path::Path;
 
         let priv_p = Path::new(private_path);
@@ -73,15 +73,15 @@ impl RsaKeyPair {
             // Load existing key
             let pem = std::fs::read_to_string(priv_p)
                 .map_err(|e| Error::Config(format!("Failed to read RSA private key: {}", e)))?;
-            let private_key = RsaPrivateKey::from_pkcs8_pem(&pem)
+            let private_key = PrivateKey::from_pkcs8_pem(&pem)
                 .map_err(|e| Error::Config(format!("Failed to parse RSA private key: {}", e)))?;
             tracing::info!("Loaded RSA key pair from {}", private_path);
             Self::from_private_key(&private_key)
         } else {
             // Generate new key pair and save
-            use rand::rngs::OsRng;
-            // H8: Use OsRng for cryptographic key generation
-            let private_key = RsaPrivateKey::new(&mut OsRng, 2048)
+            use getrandom::SysRng;
+            // H8: Use SysRng for cryptographic key generation
+            let private_key = PrivateKey::new(&mut SysRng, 2048)
                 .map_err(|e| Error::Validation(format!("Failed to generate RSA key: {}", e)))?;
 
             // Save private key
@@ -117,7 +117,7 @@ impl RsaKeyPair {
     /// Preferred in async contexts (e.g., server startup).
     pub async fn load_or_generate_async(private_path: &str, public_path: &str) -> Result<Self> {
         use rsa::pkcs8::DecodePrivateKey;
-        use rsa::RsaPrivateKey;
+        use rsa::PrivateKey;
         use std::path::Path;
 
         let priv_p = Path::new(private_path);
@@ -126,7 +126,7 @@ impl RsaKeyPair {
             let pem = tokio::fs::read_to_string(priv_p)
                 .await
                 .map_err(|e| Error::Config(format!("Failed to read RSA private key: {}", e)))?;
-            let private_key = RsaPrivateKey::from_pkcs8_pem(&pem)
+            let private_key = PrivateKey::from_pkcs8_pem(&pem)
                 .map_err(|e| Error::Config(format!("Failed to parse RSA private key: {}", e)))?;
             tracing::info!("Loaded RSA key pair from {}", private_path);
             Self::from_private_key(&private_key)
@@ -156,7 +156,7 @@ impl RsaKeyPair {
     /// Parse a PKCS#8 PEM. The error never carries the key.
     pub fn from_pkcs8_pem(pem: &str) -> Result<Self> {
         use rsa::pkcs8::DecodePrivateKey;
-        let private_key = rsa::RsaPrivateKey::from_pkcs8_pem(pem)
+        let private_key = rsa::PrivateKey::from_pkcs8_pem(pem)
             .map_err(|_| Error::Config("Failed to parse an RSA private key".to_string()))?;
         Self::from_private_key(&private_key)
     }
@@ -219,15 +219,15 @@ impl RsaKeyPair {
     }
 
     /// Build from an existing RSA private key
-    fn from_private_key(private_key: &rsa::RsaPrivateKey) -> Result<Self> {
+    fn from_private_key(private_key: &rsa::PrivateKey) -> Result<Self> {
         use rsa::pkcs8::EncodePrivateKey;
 
         let public_key = private_key.to_public_key();
         let n = public_key.n();
         let e = public_key.e();
 
-        let n_bytes = n.to_bytes_be();
-        let e_bytes = e.to_bytes_be();
+        let n_bytes = n.as_ref().to_be_bytes_trimmed_vartime();
+        let e_bytes = e.to_be_bytes_trimmed_vartime();
 
         let modulus_b64 = base64_url_encode(&n_bytes);
         let exponent_b64 = base64_url_encode(&e_bytes);
@@ -663,6 +663,69 @@ mod tests {
     const SEED_PEM: &str = include_str!("../../api/src/testdata/wave4_seed_key.pem");
     const SEED_KID: &str = "cef5802eda51f8ff";
     const OTHER_PEM: &str = include_str!("../../api/src/testdata/wave4_other_key.pem");
+
+    /// A key made and encoded by `rsa` 0.9 (the release this code used before 0.10, still in the tree
+    /// through jsonwebtoken and openidconnect) must load with `rsa` 0.10 and give the same `kid`, JWKS
+    /// `n` and `e`, PKCS#8 PEM and RS256 tokens, so keys already stored keep working. Nothing secret
+    /// is committed: the key is generated here.
+    #[test]
+    fn rsa_key_made_by_rsa_0_9_loads_signs_and_verifies_the_same() {
+        use rsa_09::pkcs8::{EncodePrivateKey, LineEnding};
+        use rsa_09::signature::{Keypair, SignatureEncoding, Signer, Verifier};
+        use rsa_09::traits::PublicKeyParts;
+
+        let old = rsa_09::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+        let old_pem = old.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let old_n = old.n().to_bytes_be();
+        let old_e = old.e().to_bytes_be();
+
+        let key = RsaKeyPair::from_pkcs8_pem(&old_pem).unwrap();
+        assert_eq!(key.modulus_b64, URL_SAFE_NO_PAD.encode(&old_n));
+        assert_eq!(key.exponent_b64, URL_SAFE_NO_PAD.encode(&old_e));
+        // The kid is the first 8 bytes of SHA-256 over the modulus, as it always was.
+        let old_kid = {
+            use sha2::{Digest, Sha256};
+            hex::encode(&Sha256::digest(&old_n)[..8])
+        };
+        assert_eq!(key.kid, old_kid);
+        assert_eq!(key.private_pem().unwrap().as_str(), old_pem.as_str());
+
+        // PKCS#1 v1.5 is deterministic: both sides sign the same bytes.
+        let claims = serde_json::json!({
+            "iss": "https://lullaby.test", "sub": "compat", "exp": 4102444800i64
+        });
+        let ours = sign_claims(&key, &claims).unwrap();
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(old_kid);
+        let theirs = encode(
+            &header,
+            &claims,
+            &EncodingKey::from_rsa_pem(old_pem.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ours, theirs);
+
+        // The raw signature equals the one rsa 0.9 makes, and 0.9 verifies it.
+        let (signing_input, sig_b64) = ours.rsplit_once('.').unwrap();
+        let sig = URL_SAFE_NO_PAD.decode(sig_b64).unwrap();
+        let signer = rsa_09::pkcs1v15::SigningKey::<sha2::Sha256>::new(old);
+        assert_eq!(signer.sign(signing_input.as_bytes()).to_vec(), sig);
+        let sig = rsa_09::pkcs1v15::Signature::try_from(sig.as_slice()).unwrap();
+        signer
+            .verifying_key()
+            .verify(signing_input.as_bytes(), &sig)
+            .unwrap();
+
+        // And the published JWK verifies the token.
+        let jwk = key.to_jwk();
+        let decoding = jsonwebtoken::DecodingKey::from_rsa_components(&jwk.n, &jwk.e).unwrap();
+        let mut validation = jsonwebtoken::Validation::new(Algorithm::RS256);
+        validation.set_issuer(&["https://lullaby.test"]);
+        validation.validate_aud = false;
+        let data =
+            jsonwebtoken::decode::<serde_json::Value>(&ours, &decoding, &validation).unwrap();
+        assert_eq!(data.claims["sub"], "compat");
+    }
 
     fn secret_box() -> SecretBox {
         SecretBox::parse("t1:dGVzdC1vbmx5LW1hc3Rlci1rZXktMDEyMzQ1Njc4OTA=").unwrap()

@@ -162,6 +162,10 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- Signing keys use `rsa` 0.10 (the fix for RUSTSEC-2023-0071, the Marvin timing side channel) for key generation, PKCS#8
+  storage and the JWKS values. Stored keys load unchanged: the `kid`, the JWKS `n` and `e`, the PKCS#8 PEM and the
+  RS256 signatures are byte for byte what they were. `rsa` 0.9 remains in the build through `jsonwebtoken` 10 and
+  `openidconnect` 4, so the advisory stays waived until both move.
 - New passwords are checked against the 3,000 most common passwords (SecLists `10k-most-common.txt`, MIT), up from
   about 100, so more passwords are refused at sign-up, password change, reset and when an administrator creates an
   account. The check is case-insensitive and needs no network. It runs only when a password is set: passwords already
