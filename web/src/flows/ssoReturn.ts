@@ -3,6 +3,10 @@
  * a finished sign-in to pick up, `#e=` a refusal with a public code, and `#p=` (which belongs on the confirm page) is
  * passed on. The secret leaves the address bar as soon as it is read and is spent on one call the server answers once.
  *
+ * A sign-in through Google, Apple or an upstream provider that owes the app's consent or terms comes here too, with the
+ * app's request in the address (`?client_id=...`) and no organization: it is spent as `authorize` only, and the request
+ * is the one in the address.
+ *
  * The server chooses on the handoff it spends (`use: "auto"`):
  * - an access token and no refresh token: this tab's own sign-in; the app's request, parked in this tab, is completed
  *   with it (another tab's sign-in answers `409 handoff_other_tab` and never finishes this one);
@@ -13,7 +17,7 @@ import { SsoReturnConfirmStep } from '@/pages/auth/steps/SsoReturnConfirmStep'
 import { SsoReturnStep } from '@/pages/auth/steps/SsoReturnStep'
 import { consumeSsoHandoff } from '@/lib/api-helpers'
 import { errorCode } from '@/lib/errors'
-import { endSsoFlow, readSsoFlow } from '@/lib/oauth'
+import { endSsoFlow, isOAuthFlow, readSsoFlow } from '@/lib/oauth'
 import { tr } from '@/lib/i18n'
 import { parseSsoHash, ssoErrorText } from '@/lib/ssoErrors'
 import { LOST, signInDefaults, TO_CHANGE_PASSWORD } from './shared'
@@ -22,7 +26,7 @@ import type { FlowDefinition, StepCall } from './types'
 /** The refusal for a sign-in that belongs to another tab or window. */
 const anotherTab = () => new Error(`${tr('sso.another_tab', "Sign-in finished in another tab")}. ${tr('sso.another_tab_body', "This sign-in belongs to another tab or window. Go back to it, or sign in again here.")}`)
 
-const finish: StepCall = async (_ctx, _input, env) => {
+const finish: StepCall = async (ctx, _input, env) => {
   const hash = parseSsoHash(window.location.hash)
   // Out of the address bar and the history entry at once; the router's own entry state stays.
   window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
@@ -38,6 +42,20 @@ const finish: StepCall = async (_ctx, _input, env) => {
     return { outcome: 'method:confirm' }
   }
   if (hash.kind === 'none') throw new Error(ssoErrorText('invalid_handoff'))
+
+  // A social or upstream sign-in handed over by the callback: the app's request is in the address, and no flow was
+  // parked here (the person never left this site for an organization's IdP). The server spends it only as `authorize`.
+  if (isOAuthFlow(ctx.oauth)) {
+    endSsoFlow()
+    let handoff
+    try {
+      handoff = await consumeSsoHandoff(hash.secret, 'authorize')
+    } catch (err) {
+      const code = errorCode(err) ?? ''
+      throw new Error(ssoErrorText(/^[a-z_]{1,64}$/.test(code) ? code : 'sso_failed'))
+    }
+    return { outcome: 'ok', tokens: { access: handoff.access_token, refresh: '' }, oauth: ctx.oauth, data: { loginMethod: 'password' } }
+  }
 
   // The server chooses from the row it spends: an access token only when it is the one this tab's parked OAuth request
   // started, else the pair for a web session.

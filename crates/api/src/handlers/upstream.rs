@@ -1934,12 +1934,14 @@ mod tests {
             }
         };
 
-        // The person has not consented: no code. The browser goes to the hosted sign-in page
-        // with the request, where the consent step runs.
+        // The person has not consented: no code. The browser is handed to the hosted page with
+        // the sign-in (the SSO handoff), where the consent step runs with the request.
         let res = sign_in("app-nonce-1").await;
         assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
         let loc = location_of(&res);
-        assert!(loc.starts_with("/universal-login?"), "{loc}");
+        assert!(loc.starts_with("/sign-in/sso?"), "{loc}");
+        assert!(loc.contains("#h="), "{loc}");
+        assert!(res.headers.contains_key(axum::http::header::SET_COOKIE));
         let q = query_of(&format!("http://localhost{loc}"));
         assert_eq!(q["client_id"], client_id);
         assert_eq!(q["scope"], "openid");
@@ -2001,7 +2003,7 @@ mod tests {
         )
         .await;
         assert!(
-            location_of(&res).starts_with("/universal-login?"),
+            location_of(&res).starts_with("/sign-in/sso?"),
             "{}",
             location_of(&res)
         );

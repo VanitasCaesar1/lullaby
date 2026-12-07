@@ -675,6 +675,21 @@ fn assert_hosted_page(loc: &str, env: &Env) {
     assert!(param(loc, "code").is_none(), "{loc}");
 }
 
+/// The browser social callback hands the signed-in person to the handoff page, with the app's
+/// request in the query and the secret in the fragment.
+fn assert_handoff_page(loc: &str, env: &Env) {
+    assert!(loc.starts_with("/sign-in/sso?"), "{loc}");
+    assert!(loc.contains("#h="), "{loc}");
+    let query = loc.split('#').next().unwrap();
+    assert_eq!(
+        param(query, "client_id").as_deref(),
+        Some(env.client_id.as_str())
+    );
+    assert_eq!(param(query, "redirect_uri").as_deref(), Some(REDIRECT));
+    assert_eq!(param(query, "state").as_deref(), Some(STATE));
+    assert!(param(query, "code").is_none(), "{loc}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn get_authorize_for_a_first_party_client_sends_the_terms_to_the_hosted_page() {
     let Some(env) = env(true).await else { return };
@@ -795,7 +810,7 @@ async fn post_authorize_consent_answers_terms_required_and_grants_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_browser_social_callback_sends_the_terms_to_the_hosted_page() {
+async fn the_browser_social_callback_hands_the_terms_to_the_hosted_page() {
     let Some(env) = env(true).await else { return };
     let (user, token) = env.user().await;
     let original = env.require_terms().await;
@@ -826,7 +841,7 @@ async fn the_browser_social_callback_sends_the_terms_to_the_hosted_page() {
         .and_then(|v| v.to_str().ok())
         .expect("a Location header")
         .to_string();
-    assert_hosted_page(&loc, &env);
+    assert_handoff_page(&loc, &env);
 
     env.accept_terms(&token).await;
     let res = finish().await;

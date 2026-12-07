@@ -1401,10 +1401,10 @@ const SOCIAL_WEB_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_acc
 /// The app gets a code only through the checks `GET /authorize` applies to its own requests, the
 /// very same functions: the scope allowlist, PKCE, the unsupported `prompt` values
 /// (`authorize::request_refusal`), the terms, and consent (`authorize::consent_satisfied`). A
-/// third-party client whose scopes the person has not granted yet gets no code here: the browser
-/// goes to the hosted sign-in page with the request, whose consent step runs after the person
-/// signs in, exactly as `/authorize` does for a signed-out browser. The code carries the
-/// request's PKCE challenge and nonce.
+/// third-party client whose scopes the person has not granted yet, or a person who owes the
+/// client's terms, gets no code here: the sign-in is handed to the hosted page
+/// ([`hand_off_to_hosted_page`]), whose consent and terms steps run on `POST /authorize`. The
+/// code carries the request's PKCE challenge and nonce.
 pub(crate) async fn complete_social_web_login(
     state: &AppState,
     user: &User,
@@ -1501,8 +1501,8 @@ pub(crate) async fn complete_social_web_login(
         .collect();
     let force_consent = request.prompt.as_deref() == Some("consent");
     if !super::authorize::consent_satisfied(state, user.id, &client, &scopes, force_consent).await {
-        tracing::info!(user_id = %user.id, "Social web login needs consent; sent to the hosted page");
-        return Ok(Redirect::to(&super::authorize::login_url(&request, false)).into_response());
+        tracing::info!(user_id = %user.id, "Social web login needs consent; handed to the hosted page");
+        return hand_off_to_hosted_page(state, user, &request, headers).await;
     }
 
     // The terms come before a code. This callback has no JSON channel, so a person who owes them
@@ -1510,8 +1510,8 @@ pub(crate) async fn complete_social_web_login(
     match super::consents::require_terms_accepted(state, user.id, &request.client_id).await {
         Ok(()) => {}
         Err(e) if e.error_code() == ErrorCode::TermsRequired => {
-            tracing::info!(user_id = %user.id, "Social web login owes the terms; sent to the hosted page");
-            return Ok(Redirect::to(&super::authorize::login_url(&request, false)).into_response());
+            tracing::info!(user_id = %user.id, "Social web login owes the terms; handed to the hosted page");
+            return hand_off_to_hosted_page(state, user, &request, headers).await;
         }
         Err(e) => return Err(e),
     }
@@ -1533,6 +1533,68 @@ pub(crate) async fn complete_social_web_login(
     }
     // 303 See Other so a form_post (Apple) becomes a GET on the BFF callback.
     Ok(response)
+}
+
+/// How long the hosted page has to take the handoff (the SSO handoff's).
+const HANDOFF_TTL_SECS: i64 = super::sso_flow::HANDOFF_TTL_SECS;
+
+/// The page has no social buttons, so a person whose only way in is Google, Apple or an upstream
+/// provider could never reach the consent or terms step if the browser were just sent there. The
+/// verified sign-in is handed over instead, through the SSO handoff (`sso_handoff.rs`): a session
+/// that lives as long as one access token and has no refresh token anyone knows, a one-time
+/// handoff bound to this browser by an `HttpOnly` cookie, and `303 /sign-in/sso?<request>#h=<secret>`
+/// (the secret only in the fragment). The page takes it with `use = "authorize"` for an access
+/// token and spends that on `POST /authorize` with the request in its query, where consent and
+/// terms already run. The session names no organization, so the handoff can never become a hosted
+/// web session.
+async fn hand_off_to_hosted_page(
+    state: &AppState,
+    user: &User,
+    request: &AuthorizeRequest,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    use lullaby_storage::{Initiated, SsoHandoff};
+
+    let storage = &state.storage;
+    let now = Utc::now();
+    // Nobody is given this token: the session cannot be refreshed, only used until it expires.
+    let refresh_hash = JwtService::hash_refresh_token(&state.jwt_service.create_refresh_token());
+    let lifetime = Duration::seconds(HANDOFF_TTL_SECS)
+        + Duration::seconds(i64::try_from(state.config.jwt.access_token_ttl_secs).unwrap_or(900));
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let ip = super::login::extract_ip(headers).to_string();
+    let session = lullaby_common::Session::new(user.id, refresh_hash, now + lifetime)
+        .with_family(Uuid::new_v4())
+        .with_metadata(ua, Some(ip));
+    let (secret, browser_token) = (super::sso::generate_token(), super::sso::generate_token());
+
+    let mut tx = storage.begin().await?;
+    storage.sessions().create_in(&mut tx, &session).await?;
+    storage
+        .sso_handoffs()
+        .insert_in(
+            &mut tx,
+            &SsoHandoff {
+                handoff_hash: super::sso_flow::handoff_hash(&secret),
+                browser_hash: super::sso_flow::handoff_hash(&browser_token),
+                session_id: session.id,
+                initiated: Initiated::Sp,
+                flow_id: None,
+                expires_at: now + Duration::seconds(HANDOFF_TTL_SECS),
+            },
+        )
+        .await?;
+    tx.commit().await.map_err(ApiError::internal_from)?;
+
+    let page = super::authorize::hosted_page_url(super::sso::HANDOFF_PAGE, request, false);
+    let response = Redirect::to(&format!("{page}#h={secret}")).into_response();
+    crate::cookies::with_cookie(
+        response,
+        &super::sso::handoff_cookie(state, &browser_token, HANDOFF_TTL_SECS),
+    )
 }
 
 /// Build Apple's `client_secret` — an ES256 JWT signed with the `.p8` key.

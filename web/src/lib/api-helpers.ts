@@ -631,6 +631,7 @@ export interface SsoHandoff {
   initiated: 'sp' | 'idp'
   /** The `flow_id` the page sent at the start; null when the IdP started the sign-in. */
   flow_id: string | null
+  /** `org_name` is empty for a social or upstream sign-in handed over for consent or terms. */
   account: { email_masked: string; org_name: string }
   /** Continuing ends the browser's own session of another account. */
   replaces_other_account: boolean

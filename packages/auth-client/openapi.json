@@ -9874,7 +9874,8 @@
             "description": "`a***@acme.example`: enough to recognise, not enough to learn an address."
           },
           "org_name": {
-            "type": "string"
+            "type": "string",
+            "description": "The organization whose IdP signed the person in; empty for a social or upstream sign-in\nhanded over for the app's consent or terms."
           }
         }
       },
