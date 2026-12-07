@@ -37,7 +37,7 @@ use crate::AppState;
 const MAX_DISPLAY_NAME_CHARS: usize = 255;
 const MAX_EXTERNAL_ID_CHARS: usize = 255;
 const MAX_MEMBERS_PER_REQUEST: usize = 10_000;
-const MAX_DOC_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_DOC_BYTES: usize = 256 * 1024;
 
 fn invalid(detail: &'static str) -> ScimError {
     ScimError::bad_request(ScimType::InvalidValue, detail)

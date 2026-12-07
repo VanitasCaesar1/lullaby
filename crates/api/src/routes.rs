@@ -1897,6 +1897,7 @@ pub async fn build_app(state: AppState, static_dir: &Path) -> Router {
     // reaches all registered MethodRouters.
     let spa_state = state.clone();
     let spa_index = index_path.clone();
+    let config = std::sync::Arc::clone(&state.config);
     let app = create_router(state)
         .method_not_allowed_fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
             let index = spa_index.clone();
@@ -1907,8 +1908,17 @@ pub async fn build_app(state: AppState, static_dir: &Path) -> Router {
 
     // API routes take priority, static files are the fallback
     // Layers run outermost-last: request id first, so the trace span carries it.
+    let limits = std::sync::Arc::new(crate::request_limits::RequestLimits::from_config(
+        &config.server,
+    ));
     app.layer(axum::middleware::from_fn(
         crate::error::json_for_bare_errors,
+    ))
+    // The body ceiling and the timeout: outside every route, inside the headers, request id and
+    // trace, so a 413 or 408 is logged and carries the security headers.
+    .layer(axum::middleware::from_fn_with_state(
+        limits,
+        crate::request_limits::request_limits,
     ))
     .layer(axum::middleware::from_fn(
         crate::security_headers::security_headers_middleware,

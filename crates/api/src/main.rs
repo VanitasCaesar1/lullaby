@@ -44,6 +44,9 @@ mod own_token_tests;
 mod owner_grant;
 mod protection;
 mod ratelimit;
+mod request_limits;
+#[cfg(test)]
+mod request_limits_tests;
 mod route_policy;
 mod routes;
 #[cfg(test)]

@@ -162,7 +162,9 @@ security.require_reverify_new_ip	type=bool default=false
 security.scim_enabled	type=bool env=SCIM_ENABLED default=false
 security.test_account_register	type=bool env=AUTH_ENABLE_UNVERIFIED_REGISTER default=false
 server.host	type=string env=HOST default=-
+server.max_body_bytes	type=int default=65536
 server.port	type=int env=PORT default=-
+server.request_timeout_secs	type=int default=30
 sms.allowed_country_codes	type=list env=SMS_ALLOWED_COUNTRY_CODES default=[]
 sms.blocked_prefixes	type=list env=SMS_BLOCKED_PREFIXES default=[]
 sms.country_hourly_limits	type=table env=SMS_COUNTRY_HOURLY_LIMITS default={}

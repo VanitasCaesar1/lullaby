@@ -27,7 +27,7 @@ retention schedule, global roles and the organization role template.
 
 | Section | What it sets |
 |---|---|
-| `[server]` | `host`, `port` (`HOST`, `PORT`). Setting `PORT` alone makes the default host `0.0.0.0` |
+| `[server]` | `host`, `port` (`HOST`, `PORT`). Setting `PORT` alone makes the default host `0.0.0.0`. `request_timeout_secs` (default 30, 1 to 600) and `max_body_bytes` (default 65536, 1024 to 8388608) bound a request: see [Request limits](../operations/rate-limiting.mdx#request-limits) |
 | `[jwt]` | `issuer` (`JWT_ISSUER`), access and refresh token lifetimes |
 | `[storage]`, `[database]` | `DATABASE_URL`; pool size and timeouts (`DATABASE_MAX_CONNECTIONS`, ...) |
 | `[cache]` | Redis or Dragonfly (`REDIS_URL` or `DRAGONFLY_URL`) |

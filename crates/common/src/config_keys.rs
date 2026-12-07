@@ -47,6 +47,8 @@ use crate::config::{PROTECTION_KEY_ENV, TURNSTILE_SECRET_ENV};
 pub const CONFIG_KEYS: &[ConfigKey] = &[
     key("server.host", "HOST", "string", "-"),
     key("server.port", "PORT", "int", "-"),
+    key("server.request_timeout_secs", "", "int", "30"),
+    key("server.max_body_bytes", "", "int", "65536"),
     key("jwt.access_token_ttl_secs", "", "int", "-"),
     key("jwt.refresh_token_ttl_secs", "", "int", "-"),
     key("jwt.issuer", "JWT_ISSUER", "string", "-"),

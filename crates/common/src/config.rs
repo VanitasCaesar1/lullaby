@@ -797,6 +797,46 @@ impl WebauthnConfig {
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
+    /// Seconds a request may take, from its arrival until the response head is ready (the body
+    /// upload and the handler are inside it; a streamed response body is not). 1 to 600.
+    #[serde(default = "default_request_timeout_secs")]
+    pub request_timeout_secs: u64,
+    /// The largest request body, in bytes, of an ordinary route. 1024 to 8388608. Routes that
+    /// legitimately take more (brand uploads, the SAML response, SCIM, directory bulk calls) keep
+    /// their own, larger ceilings, which come from the limits of their own payloads.
+    #[serde(default = "default_max_body_bytes")]
+    pub max_body_bytes: usize,
+}
+
+/// Default of `server.request_timeout_secs`.
+pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
+/// Default of `server.max_body_bytes`: 64 KiB.
+pub const DEFAULT_MAX_BODY_BYTES: usize = 64 * 1024;
+/// Bounds of `server.request_timeout_secs`.
+pub const REQUEST_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=600;
+/// Bounds of `server.max_body_bytes`.
+pub const MAX_BODY_BYTES_RANGE: std::ops::RangeInclusive<usize> = 1024..=8 * 1024 * 1024;
+
+fn default_request_timeout_secs() -> u64 {
+    DEFAULT_REQUEST_TIMEOUT_SECS
+}
+
+fn default_max_body_bytes() -> usize {
+    DEFAULT_MAX_BODY_BYTES
+}
+
+impl ServerConfig {
+    /// Problems with the request limits, for the boot check: zero and absurd values are refused.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !REQUEST_TIMEOUT_SECS_RANGE.contains(&self.request_timeout_secs) {
+            out.push("server.request_timeout_secs must be between 1 and 600".to_string());
+        }
+        if !MAX_BODY_BYTES_RANGE.contains(&self.max_body_bytes) {
+            out.push("server.max_body_bytes must be between 1024 and 8388608".to_string());
+        }
+        out
+    }
 }
 
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -1170,6 +1210,7 @@ impl Config {
         problems.extend(self.email.problems(production));
         problems.extend(self.step_up.problems());
         problems.extend(self.incidents.problems());
+        problems.extend(self.server.problems());
         problems.extend(self.test_mode.problems(production));
         problems
     }
@@ -1706,6 +1747,40 @@ lockout_duration_secs = 900
         assert!(!c.social.google.is_enabled() && !c.social.apple.is_enabled());
         assert!(c.ldap.is_none());
         assert!(c.incidents.problems().is_empty());
+        assert!(c.server.problems().is_empty());
+    }
+
+    #[test]
+    fn request_limits_default_and_refuse_zero_and_absurd_values() {
+        let c: Config = toml::from_str(BASE).expect("base config parses");
+        assert_eq!(c.server.request_timeout_secs, 30);
+        assert_eq!(c.server.max_body_bytes, 64 * 1024);
+        assert!(c.server.problems().is_empty());
+        let set = |timeout: u64, body: usize| {
+            toml::from_str::<Config>(&BASE.replace(
+                "port = 3005",
+                &format!("port = 3005\nrequest_timeout_secs = {timeout}\nmax_body_bytes = {body}"),
+            ))
+            .expect("parses")
+        };
+        assert!(set(1, 1024).server.problems().is_empty());
+        assert!(set(600, 8 * 1024 * 1024).server.problems().is_empty());
+        for (timeout, body) in [
+            (0, 65_536),
+            (601, 65_536),
+            (30, 0),
+            (30, 1023),
+            (30, 8_388_609),
+        ] {
+            let bad = set(timeout, body);
+            assert_eq!(bad.server.problems().len(), 1, "{timeout} / {body}");
+            assert_eq!(
+                bad.messaging_problems().len(),
+                1,
+                "boot refuses {timeout} / {body}"
+            );
+        }
+        assert_eq!(set(0, 0).server.problems().len(), 2);
     }
 
     #[test]

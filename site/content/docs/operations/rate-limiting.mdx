@@ -68,3 +68,58 @@ one budget.
 
 A lockout is `403 account_locked` on password sign-in and `429 rate_limited` on `/login/phone`, each with `retry_after`.
 Lockouts, captcha and stuffing detection are on [Abuse protection](./protection.mdx).
+
+## Request limits
+
+Two limits protect the server from a client that sends too much or too slowly. Both are set in `[server]` and checked
+at boot: zero and absurd values stop the server from starting.
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `server.max_body_bytes` | 65536 (64 KiB) | 1024 to 8388608 | The largest request body of an ordinary route |
+| `server.request_timeout_secs` | 30 | 1 to 600 | How long a request may take to produce its response head |
+
+**Body limit.** A body over the limit is refused with `413` and the usual error body, without running the handler:
+
+```http
+HTTP/1.1 413 Payload Too Large
+
+{"error": "payload_too_large", "message": "The request body is over the 65536-byte limit for this route"}
+```
+
+A `Content-Length` over the limit is refused before any byte is read. A body with no length is read up to the limit and
+refused when it goes over. A few routes take larger bodies because their payloads are larger. Each has its own ceiling,
+and a `max_body_bytes` above that ceiling raises it, but a lower one never reduces it:
+
+| Routes | Ceiling | Why |
+|---|---|---|
+| `POST /sso/saml/:org/acs` | 776 KiB | A SAML response of up to 256 KiB, base64, form-encoded |
+| SAML configuration under `/setup/sso/saml*` and `/organizations/:id/sso/saml*` | 2 MiB and 16 KiB | IdP metadata of up to 1 MiB, in a JSON string |
+| `/admin/branding/assets` | 1 MiB | The file itself: images up to 512 KiB, fonts up to 1 MiB |
+| Branding routes (`*/branding*`) | 1 MiB | A look, its CSS (32 KiB) and the texts of 20 languages |
+| `/scim/v2/*` | 512 KiB | A SCIM group document of up to 256 KiB |
+| `/internal/*` | 256 KiB | Bulk calls of up to 500 items |
+
+**Timeout.** The request has `request_timeout_secs` to produce the response head. That covers reading the body, every
+check and the handler, so a client that uploads a body slowly is cut off too. The answer is `408`:
+
+```http
+HTTP/1.1 408 Request Timeout
+
+{"error": "request_timeout", "message": "The request took too long to complete"}
+```
+
+The clock stops when the head is ready. A response that streams its body, such as `GET /admin/users/export`, is not cut
+off while it streams; the handler produces its head after a count and an audit write, and the CSV follows. No route is
+exempt. The audit exports build their answer before the head, from one query of at most 10,000 rows.
+
+**What the server cannot do.** Axum's `serve` has no timeout for reading the request line and headers, so a client that
+sends them a byte at a time holds its connection open. Set that limit in the reverse proxy in front of Lullaby, and
+a body limit as a first line of defence:
+
+- nginx: `client_header_timeout 10s; client_body_timeout 15s; client_max_body_size 3m;` (3 MiB covers the largest
+  ceiling above; Lullaby refuses what is over each route's own limit)
+- Caddy: `servers { timeouts { read_header 10s read_body 15s } }` and `request_body { max_size 3MB }`
+- A load balancer: an idle timeout of a few tens of seconds, and a request header timeout where it has one.
+
+Keep the proxy's overall timeout above `request_timeout_secs`, so the server answers `408` itself.
