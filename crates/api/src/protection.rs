@@ -24,7 +24,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::http::HeaderMap;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use ipnet::Ipv6Net;
 use lullaby_common::audit::{key as audit_key, AuditActor, AuditEvent};
 use lullaby_common::config::PROTECTION_KEY_MIN_BYTES;
@@ -952,6 +952,13 @@ mod tests {
             k.ip_key(ip("203.0.113.5"))
         );
         assert_ne!(k.account_key("203.0.113.5"), k.ip_key(ip("203.0.113.5")));
+    }
+
+    #[test]
+    fn the_mac_matches_a_known_answer() {
+        // Persisted counters are keyed by this value; a library change must not move it.
+        let k = ProtectionKey::from_bytes(vec![7; 32]).unwrap();
+        assert_eq!(k.mac("ip", "203.0.113.5"), "d75aad5b76882634");
     }
 
     #[test]

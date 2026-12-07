@@ -708,7 +708,7 @@ mod tests {
         // The raw signature equals the one rsa 0.9 makes, and 0.9 verifies it.
         let (signing_input, sig_b64) = ours.rsplit_once('.').unwrap();
         let sig = URL_SAFE_NO_PAD.decode(sig_b64).unwrap();
-        let signer = rsa_09::pkcs1v15::SigningKey::<sha2::Sha256>::new(old);
+        let signer = rsa_09::pkcs1v15::SigningKey::<sha2_010::Sha256>::new(old);
         assert_eq!(signer.sign(signing_input.as_bytes()).to_vec(), sig);
         let sig = rsa_09::pkcs1v15::Signature::try_from(sig.as_slice()).unwrap();
         signer

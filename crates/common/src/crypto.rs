@@ -48,7 +48,10 @@ use serde_json::Value;
 /// high-entropy, short-lived string; it is not a way to store anything guessable.
 pub fn sha256_hex(s: &str) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(s.as_bytes()))
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Environment variable holding the key list.

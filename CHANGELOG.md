@@ -171,6 +171,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- `hmac` 0.13 and `sha2`/`sha1` 0.11; no change to any MAC or hash output (webhook signatures, protection keys and
+  code hashes are byte for byte what they were).
 - Signing keys use `rsa` 0.10 (the fix for RUSTSEC-2023-0071, the Marvin timing side channel) for key generation, PKCS#8
   storage and the JWKS values. Stored keys load unchanged: the `kid`, the JWKS `n` and `e`, the PKCS#8 PEM and the
   RS256 signatures are byte for byte what they were. `rsa` 0.9 remains in the build through `jsonwebtoken` 10 and
