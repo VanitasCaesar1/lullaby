@@ -264,6 +264,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649: deserializing a `RawValue` from a map skipped JSON validation). Lullaby's
+  own code doesn't use `RawValue`; the update covers the libraries that might.
 - `prompt=consent` was dropped when a signed-out browser went through the hosted sign-in (and the social or upstream
   handoff), so a person who had consented before got a code without being asked, against OpenID Connect Core 3.1.2.1.
   The hosted page now carries `consent` through to `POST /authorize`, which answers `consent_required` for it.
