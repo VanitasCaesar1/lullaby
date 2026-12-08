@@ -18,6 +18,7 @@ tokio = { workspace = true }
 # Constant-time comparison of the second-factor values in the scoped MFA writers.
 subtle = { workspace = true }
 redis = { workspace = true }
+socket2 = "0.6"
 woothee = { workspace = true }
 maxminddb = { workspace = true }
 # The domain of an address as the sign-in reads it (punycode), for the links an address departure ends.
