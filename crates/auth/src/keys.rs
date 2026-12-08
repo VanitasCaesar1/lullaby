@@ -727,6 +727,40 @@ mod tests {
         assert_eq!(data.claims["sub"], "compat");
     }
 
+    /// RS256 is deterministic: for the committed test key and fixed claims, the token's signature must
+    /// equal the PKCS#1 v1.5 / SHA-256 signature `rsa` 0.10 makes directly over the same signing input,
+    /// and the header and payload segments must be exactly the compact JSON `jsonwebtoken` has always
+    /// written. This pins the bytes we mint across `jsonwebtoken` upgrades.
+    #[test]
+    fn rs256_token_is_the_rsa_0_10_pkcs1v15_signature_over_the_pinned_signing_input() {
+        use rsa::pkcs8::DecodePrivateKey;
+        use rsa::signature::{SignatureEncoding, Signer};
+
+        let key = RsaKeyPair::from_pkcs8_pem(SEED_PEM).unwrap();
+        assert_eq!(key.kid, SEED_KID);
+        let claims = serde_json::json!({
+            "iss": "https://lullaby.test", "sub": "known-answer", "exp": 4102444800i64
+        });
+        let token = sign_claims(&key, &claims).unwrap();
+
+        let (signing_input, sig_b64) = token.rsplit_once('.').unwrap();
+        // Pinned header and payload segments (serde_json's map keeps keys sorted).
+        let expected_input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(format!(
+                r#"{{"typ":"JWT","alg":"RS256","kid":"{SEED_KID}"}}"#
+            )),
+            URL_SAFE_NO_PAD
+                .encode(r#"{"exp":4102444800,"iss":"https://lullaby.test","sub":"known-answer"}"#),
+        );
+        assert_eq!(signing_input, expected_input);
+
+        let private = rsa::PrivateKey::from_pkcs8_pem(SEED_PEM).unwrap();
+        let signer = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private);
+        let expected_sig = signer.sign(signing_input.as_bytes()).to_vec();
+        assert_eq!(URL_SAFE_NO_PAD.decode(sig_b64).unwrap(), expected_sig);
+    }
+
     fn secret_box() -> SecretBox {
         SecretBox::parse("t1:dGVzdC1vbmx5LW1hc3Rlci1rZXktMDEyMzQ1Njc4OTA=").unwrap()
     }

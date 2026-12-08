@@ -359,12 +359,13 @@ impl JwtService {
     fn sign_access<T: Serialize>(&self, claims: &T) -> Result<String> {
         match &self.key_ring {
             Some(ring) => ring.sign_claims(claims),
-            None => encode(
-                &Header::default(),
-                claims,
-                &EncodingKey::from_secret(&self.secret),
-            )
-            .map_err(|e| Error::Validation(format!("Failed to create token: {e}"))),
+            None => {
+                // jsonwebtoken 12 refuses an empty HMAC secret at key construction.
+                let key = EncodingKey::from_secret(&self.secret)
+                    .map_err(|e| Error::Validation(format!("Failed to create token: {e}")))?;
+                encode(&Header::default(), claims, &key)
+                    .map_err(|e| Error::Validation(format!("Failed to create token: {e}")))
+            }
         }
     }
 
@@ -749,7 +750,9 @@ impl JwtService {
             Algorithm::HS256 if self.key_ring.is_none() => {
                 let mut validation = Validation::default();
                 self.configure_validation(&mut validation, &audiences);
-                decode::<Claims>(token, &DecodingKey::from_secret(&self.secret), &validation)
+                let key =
+                    DecodingKey::from_secret(&self.secret).map_err(|_| Error::InvalidToken)?;
+                decode::<Claims>(token, &key, &validation)
                     .map(|data| data.claims)
                     .map_err(|e| match e.kind() {
                         jsonwebtoken::errors::ErrorKind::ExpiredSignature => Error::TokenExpired,
@@ -1040,7 +1043,7 @@ mod tests {
         let expired_token = jsonwebtoken::encode(
             &jsonwebtoken::Header::default(),
             &expired_claims,
-            &jsonwebtoken::EncodingKey::from_secret(b"test-secret-key-at-least-32-bytes"),
+            &jsonwebtoken::EncodingKey::from_secret(b"test-secret-key-at-least-32-bytes").unwrap(),
         )
         .unwrap();
         let result = svc.verify_access_token(&expired_token);
@@ -1175,7 +1178,7 @@ mod tests {
         encode(
             &Header::default(),
             claims,
-            &EncodingKey::from_secret(TEST_SECRET),
+            &EncodingKey::from_secret(TEST_SECRET).unwrap(),
         )
         .unwrap()
     }
@@ -1261,7 +1264,7 @@ mod tests {
             let wrong = encode(
                 &Header::default(),
                 &claims,
-                &EncodingKey::from_secret(b"another-secret-key-of-32-bytes!!"),
+                &EncodingKey::from_secret(b"another-secret-key-of-32-bytes!!").unwrap(),
             )
             .unwrap();
             assert!(matches!(
@@ -1282,7 +1285,7 @@ mod tests {
             encode(
                 &header,
                 &claims,
-                &EncodingKey::from_secret(b"public-modulus-bytes"),
+                &EncodingKey::from_secret(b"public-modulus-bytes").unwrap(),
             )
             .unwrap()
         };

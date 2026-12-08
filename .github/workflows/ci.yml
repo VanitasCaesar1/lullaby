@@ -162,7 +162,10 @@ jobs:
   browser-pr:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A shard takes 14-17 minutes on a normal run, nearly all of it setup: apt fetching Playwright's system libraries
+    # (about 170 MB) from the Ubuntu mirror takes 8-10 of them. The suite itself takes 1-2 minutes. The limit only stops
+    # a hung job, so it leaves room for a slow mirror.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -185,6 +188,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
+      # apt keeps what it downloads in ~/apt-archives, which is cached between runs (keyed on the runner image, so it
+      # refreshes when the image does). Playwright's system libraries alone are about 170 MB, and the Ubuntu mirror has
+      # served them at about 300 kB/s, which pushed shards past their time limit with no test run.
+      - name: Keep apt's downloads where the cache can find them
+        id: apt-dir
+        # ImageOS and ImageVersion are the runner machine's environment, which the `env` context doesn't see.
+        run: |
+          { echo "os=${ImageOS:?}"; echo "image=${ImageOS:?}-${ImageVersion:?}"; } >> "$GITHUB_OUTPUT"
+          mkdir -p "$HOME/apt-archives/partial"
+          printf 'Dir::Cache::Archives "%s/apt-archives";\nAPT::Keep-Downloaded-Packages "true";\nBinary::apt::APT::Keep-Downloaded-Packages "true";\n' "$HOME" \
+            | sudo tee /etc/apt/apt.conf.d/90-ci-archives
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-browser-pr-${{ steps.apt-dir.outputs.image }}
+          # A pull request reads caches saved on main, not other pull requests' caches, so the shared one is what
+          # e2e-full saves on main (a superset: it also installs Firefox's libraries).
+          restore-keys: |
+            apt-browser-pr-${{ steps.apt-dir.outputs.os }}-
+            apt-e2e-full-${{ steps.apt-dir.outputs.os }}-
       - name: Install build and test tools
         run: |
           sudo apt-get update
@@ -199,6 +223,15 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: cd web && npm ci
       - run: cd web && npx playwright install --with-deps chromium webkit
+      # Saved as soon as everything is installed, so a later failure or timeout doesn't lose the downloads.
+      - name: Let the cache read apt's downloads
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf "$HOME/apt-archives/partial" && sudo chmod -R a+rX "$HOME/apt-archives"
+      - if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-browser-pr-${{ steps.apt-dir.outputs.image }}
       - name: Browser suite (pull request matrix, shard ${{ matrix.shard }} of 4)
         run: cd web && E2E_MATRIX=pr npm run e2e -- --shard=${{ matrix.shard }}/4
       - name: Traces and screenshots of failures
@@ -235,6 +268,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # the 1.95.0 branch: this commit installs Rust 1.95.0
+      # apt keeps what it downloads in ~/apt-archives, which is cached between runs (keyed on the runner image, so it
+      # refreshes when the image does). Playwright's system libraries alone are about 170 MB, and the Ubuntu mirror has
+      # served them at about 300 kB/s, which pushed shards past their time limit with no test run.
+      - name: Keep apt's downloads where the cache can find them
+        id: apt-dir
+        # ImageOS and ImageVersion are the runner machine's environment, which the `env` context doesn't see.
+        run: |
+          { echo "os=${ImageOS:?}"; echo "image=${ImageOS:?}-${ImageVersion:?}"; } >> "$GITHUB_OUTPUT"
+          mkdir -p "$HOME/apt-archives/partial"
+          printf 'Dir::Cache::Archives "%s/apt-archives";\nAPT::Keep-Downloaded-Packages "true";\nBinary::apt::APT::Keep-Downloaded-Packages "true";\n' "$HOME" \
+            | sudo tee /etc/apt/apt.conf.d/90-ci-archives
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-e2e-full-${{ steps.apt-dir.outputs.image }}
+          restore-keys: |
+            apt-e2e-full-${{ steps.apt-dir.outputs.os }}-
       - name: Install build and test tools
         run: |
           sudo apt-get update
@@ -249,6 +300,15 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: cd web && npm ci
       - run: cd web && npx playwright install --with-deps chromium firefox webkit
+      # Saved as soon as everything is installed, so a later failure or timeout doesn't lose the downloads.
+      - name: Let the cache read apt's downloads
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf "$HOME/apt-archives/partial" && sudo chmod -R a+rX "$HOME/apt-archives"
+      - if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-e2e-full-${{ steps.apt-dir.outputs.image }}
       - name: Browser suite (full matrix)
         run: cd web && E2E_MATRIX=full npm run e2e
       - name: Traces and screenshots of failures
@@ -264,7 +324,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Only builds the cargo-audit tool, which may need a newer Rust than the project's 1.95.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master: installs the `toolchain` input
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # master: installs the `toolchain` input
         with:
           toolchain: stable
       # rust-cache also caches ~/.cargo/bin, so cargo-audit is reinstalled only on a miss
