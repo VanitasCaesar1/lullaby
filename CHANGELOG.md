@@ -283,6 +283,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- The hosted pages load every font from their own origin. The build inlined the smallest font subset into the
+  stylesheet as a `data:` URL, which the pages' `font-src 'self'` refused, logging an error on each load.
 - `serde_json` 1.0.157 (RUSTSEC-2026-0649: deserializing a `RawValue` from a map skipped JSON validation). Lullaby's
   own code doesn't use `RawValue`; the update covers the libraries that might.
 - The token endpoint compared the PKCE challenge with ordinary string equality; it now compares in constant time,
