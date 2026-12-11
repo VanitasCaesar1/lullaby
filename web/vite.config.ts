@@ -11,6 +11,9 @@ export default defineConfig({
   build: {
     outDir: '../static',
     emptyOutDir: false,
+    // Fonts are always files. The hosted pages' Content Security Policy allows fonts from this origin only
+    // (`font-src 'self'`), so a small font subset inlined as a data: URL was refused and logged on every load.
+    assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
     rolldownOptions: {
       output: {
         codeSplitting: {
