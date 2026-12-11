@@ -103,6 +103,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- The hosted pages load every font from their own origin. The build inlined the smallest font subset into the
+  stylesheet as a `data:` URL, which the pages' `font-src 'self'` refused, logging an error on each load.
 - An administrator who adds a passkey or an authenticator app in a browser session is no longer signed out of the
   console (`403 admin_mfa_sign_in_required`) on the next request. The factor was just proven (a user-verified passkey
   registration, or a verified code from the new app), so that session, and no other, records it in its `amr`
