@@ -46,7 +46,7 @@ http = "1.0"
 ammonia = { workspace = true }
 subtle = "2.6"
 # Checks uploaded SVG brand assets element by element (already in the lockfile through samael).
-quick-xml = "0.41"
+quick-xml = "0.42"
 ipnet = "2"
 hex = "0.4"
 dotenvy = "0.15"
