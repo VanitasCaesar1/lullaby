@@ -52,7 +52,7 @@ ldap3 = { version = "0.11", features = ["tls-native"] }
 native-tls = "0.2"
 # Phase C SAML: our own scan of encrypted assertions and LogoutRequests (samael's types miss
 # SessionIndex elements, NotOnOrAfter and EncryptedID); already built through samael.
-quick-xml = { version = "0.41", features = ["serialize"] }
+quick-xml = { version = "0.42", features = ["serialize"] }
 # Phase C SAML: HTTP-Redirect binding deflate for signed requests and logout; already built
 # through samael and a dev-dependency of the api crate.
 flate2 = "1"
