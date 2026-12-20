@@ -214,6 +214,9 @@ try {
           viewport: { width, height: opts.height },
           colorScheme: scheme,
           deviceScaleFactor: 1,
+          // Visual shots ask for reduced motion: the halo's endless turn, the rolling labels and the arrival then rest at
+          // one frame, so a shot is the same on every run (pausing an endless animation stops it wherever it happens to be).
+          reducedMotion: opts.visual ? 'reduce' : 'no-preference',
           locale: locale === 'en' ? 'en-US' : `${locale}-IN`,
         })
         if (locale !== 'en') await context.addInitScript((l) => { try { localStorage.setItem('lullaby.locale', l) } catch { /* private mode */ } }, locale)
@@ -286,6 +289,9 @@ try {
             await page.waitForTimeout(300)
           }
           // Carets blink and a running skeleton pulses: freeze both so a shot is the same every time.
+          // A click in an earlier state can leave the pointer resting on a button: park it in the corner so no shot
+          // catches a hover (and let the hover's transition finish).
+          if (opts.visual) { await page.mouse.move(0, 0); await page.waitForTimeout(250) }
           if (opts.visual) await page.addStyleTag({ content: '*,*::before,*::after{caret-color:transparent!important;animation-play-state:paused!important;animation-delay:0s!important}' })
           const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => /token/i.test(k)))
           if (stored.length) problems.push(`${label} localStorage holds ${stored.join(', ')}`)

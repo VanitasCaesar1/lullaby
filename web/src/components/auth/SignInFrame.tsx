@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { Languages } from 'lucide-react'
+import { MotionConfig } from 'motion/react'
 import { LogoMark } from '@/components/Logo'
 import { LOCALE_NAMES, LOCALES, setLocale, tr, useLocale, type Locale } from '@/lib/i18n'
 import { brandText, frameVars, hasOwnGreys, useBrand, useBrandOrganization, type Brand } from '@/lib/branding'
@@ -15,9 +16,13 @@ import '@/styles/signin-frame.css'
  * The hosted sign-in frame: the one card around sign-in, consent, device, OTP, recovery, link and status pages, in the
  * brand's look (lib/branding.ts): the deployment's, or the signing-in app's over it.
  *
- * Above the card: the brand's logo (a dark-theme logo on dark), else its icon or the product mark, with the name. The
- * login message sits between them. Below: support, privacy and terms links, and "Powered by Lullaby" unless the brand
- * turns it off. The layout is the brand's: one centred card, a split page with a panel (the background image or the
+ * At the top of the card: the brand's icon or the product mark in a slowly turning field of dots (the halo), or its
+ * wide logo (a dark-theme logo on dark) without one. The login message sits above the card, and the card sits in a
+ * tray. Below: support, privacy and terms links, and "Powered by Lullaby" unless the brand turns it off.
+ *
+ * The first page arrives in order: the tray rises, the halo's dots unwind into place, the mark springs in, then the
+ * step's rows rise and un-blur one after another (`data-arrive`, styles/signin-frame.css). Later steps slide in as
+ * before. Reduced motion and the brand's `motion = "off"` keep the page still. The layout is the brand's: one centred card, a split page with a panel (the background image or the
  * brand colour), or the image behind the whole page. Corners, button style and font follow the brand too, through the
  * variables and `data-*` attributes on the frame (styles/signin-frame.css), never on <html>, so nothing leaks to the
  * account pages or the console. The brand's custom stylesheets apply while the frame is shown.
@@ -73,8 +78,16 @@ export function SignInFrame({
     [brandText(b, 'footer.terms', 'Terms'), safeUrl(b.termsUrl)],
   ].filter((l): l is [string, string] => !!l[1])
   const panel = b.layout === 'split'
+  // The first arrival only: the attribute comes off once the last row has risen, so a later step slides in instead.
+  const [arriving, setArriving] = useState(live)
+  useEffect(() => {
+    if (!arriving) return
+    const timer = window.setTimeout(() => setArriving(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [arriving])
 
   return (
+    <MotionConfig reducedMotion={b.motion === 'off' ? 'always' : 'user'}>
     <div
       className={cn('soft sf', preview && 'sf--preview')}
       data-branded=""
@@ -89,6 +102,7 @@ export function SignInFrame({
       data-elevation={b.elevation}
       data-motion={b.motion}
       data-image={b.backgroundImageUrl ? '' : undefined}
+      data-arrive={arriving ? '' : undefined}
       style={frameVars(b)}
     >
       {panel ? (
@@ -99,14 +113,14 @@ export function SignInFrame({
       <div className="sf__side">
         <main className="sf__main" data-lx-part="page">
           <div className={cn('sf__wrap', size === 'wide' && 'sf__wrap--wide')} data-lx-part="card-box">
-            <div className="sf__brand" data-lx-part="logo" data-brand-part="logo">
-              <BrandLogo brand={b} />
-            </div>
             {b.loginMessage && !(panel && !b.backgroundImageUrl) ? (
               <p className="sf__message" data-lx-part="message" data-brand-part="message">{b.loginMessage}</p>
             ) : null}
 
             <div className={cn('sf__card', className)} data-lx-part="card" data-lx-step={step} data-brand-part="card">
+              <div className="sf__brand" data-lx-part="logo" data-brand-part="logo">
+                <BrandHalo brand={b} />
+              </div>
               <div data-lx-part="card-body">{children}</div>
             </div>
           </div>
@@ -129,6 +143,47 @@ export function SignInFrame({
         ) : null}
       </div>
     </div>
+    </MotionConfig>
+  )
+}
+
+/**
+ * The halo's dots: three rings, each turned a little against the one inside it. Rounded, so every render agrees.
+ * The halo, the tray and the arrival are adapted from Pin UI's Halo Sign In (https://www.pinui.xyz, MIT licence).
+ */
+const HALO_DOTS = [
+  { r: 34, n: 18 },
+  { r: 44, n: 24 },
+  { r: 54, n: 30 },
+].flatMap(({ r, n }, ring) =>
+  Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 + ring * 0.35
+    return { key: `${ring}-${i}`, cx: Math.round(Math.cos(a) * r * 1000) / 1000, cy: Math.round(Math.sin(a) * r * 1000) / 1000 }
+  }),
+)
+
+/**
+ * The brand at the top of the card. A wide logo shows as it is. An icon, the deployment's initial or Lullaby's mark
+ * sits in the halo: a field of dots that unwinds into place and then turns once every 90 seconds, fading at its edge.
+ * The name sits under it, so the page always says whose sign-in it is.
+ */
+export function BrandHalo({ brand: b }: { brand: Brand }) {
+  if (safeUrl(b.logoUrl)) return <BrandLogo brand={b} />
+  const icon = safeUrl(b.iconUrl)
+  return (
+    <span className="sf__halo-box">
+    <span className="sf__halo">
+      <span className="sf__dots" aria-hidden>
+        <svg viewBox="-60 -60 120 120" className="sf__dots-turn" focusable="false">
+          {HALO_DOTS.map((d) => <circle key={d.key} cx={d.cx} cy={d.cy} r={0.9} fill="currentColor" />)}
+        </svg>
+      </span>
+      <span className="sf__mark">
+        {icon ? <img src={icon} alt="" className="sf__mark-img" referrerPolicy="no-referrer" /> : <LogoMark className="size-full" name={b.name} />}
+      </span>
+    </span>
+    <span className="sf__halo-name">{b.name}</span>
+    </span>
   )
 }
 

@@ -76,7 +76,7 @@ from the console.
 | Field | Effect |
 |---|---|
 | `product_name` | The name in tab titles (`Sign in · Acme`), emails, SMS codes, the authenticator app's issuer and the passkey prompt (unless `[webauthn] rp_name` is set). For an app, the name its pages show. |
-| `logo_url`, `logo_dark_url` | The logo above the card, and the one used on the dark theme (default: the light one). Without a logo the page shows the icon and the name. |
+| `logo_url`, `logo_dark_url` | The logo at the top of the card, and the one used on the dark theme (default: the light one). Without a logo the card shows the icon in a slowly turning field of dots (the halo), with the name under it. |
 | `icon_url` | The square icon: the browser tab, the console's sidebar, the mark beside the name. Without one the console shows your name's initial. |
 | `primary_color`, `primary_color_dark` | Buttons, links, focus rings and selection. The dark one defaults to the light one, lightened until it stands out on the dark card. Labels on it are white or dark, whichever reads better. |
 | `background_color`, `background_color_dark`, `accent_color` | The page behind the card, light and dark. `accent_color` is deprecated and ignored: the API still accepts it, but it set a glow behind the card, which is gone (the design has no gradients), and the console no longer shows it. |

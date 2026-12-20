@@ -123,9 +123,9 @@ root                      the whole page; carries data-layout, data-corners, …
 ├─ panel                  split layout only: the image, or the solid brand colour with the login message
 └─ page
    ├─ card-box            the column that holds the card
-   │  ├─ logo             the brand's logo, else its icon or Lullaby's mark and the name
    │  ├─ message          the brand's login_message
-   │  └─ card
+   │  └─ card             in its tray
+   │     ├─ logo          the brand's logo, else its icon or Lullaby's mark in the halo, with the name
    │     └─ card-body
    │        ├─ card-header   logo · title · subtitle
    │        ├─ field         label · input · hint | error
@@ -149,10 +149,10 @@ root                      the whole page; carries data-layout, data-corners, …
 | `page` | The main area beside the panel |
 | `panel` | The split layout's panel |
 | `message` | The brand's login line above the card (was `.sf__message`) |
-| `card-box` | The column holding the logo, the message and the card |
+| `card-box` | The column holding the message and the card |
 | `card` | The card |
 | `card-header` | The card's heading block |
-| `logo` | The brand's logo or mark (above the card, or in a card header) |
+| `logo` | The brand's logo, or its mark in the halo with the name, at the top of the card (or in a card header) |
 | `title` | The card's heading |
 | `subtitle` | The line under the heading |
 | `card-body` | The card's content |

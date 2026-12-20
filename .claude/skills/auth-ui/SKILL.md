@@ -150,10 +150,11 @@ Every page Lullaby serves has two owners. Full page: [Overview](../../../site/co
   `--lx-ease-standard` and `--lx-ease-out` for anything entering.
 - Exits take about 70% of the enter time (`--lx-duration-exit`).
 - Nothing someone tapped eases in; nothing grows from zero (overlays start at 96–97%).
-- No motion nobody caused: no decorative animation on the hosted pages, and nothing loops except a skeleton's pulse
-  and a spinner.
-- Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. No motion library, and no
-  `tw-animate-css`.
+- No motion nobody caused, with one exception: the halo's dots on the hosted card turn once every 90 seconds. Nothing
+  else loops except a skeleton's pulse and a spinner.
+- Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. Anything that needs an exit
+  animation inside a component (a rolling label, an icon that swaps) uses `motion` (`motion/react`); everything else
+  is CSS. No `tw-animate-css`.
 - `prefers-reduced-motion` turns movement off. An operator may switch the hosted pages' motion off, never speed it up.
 
 ## Components

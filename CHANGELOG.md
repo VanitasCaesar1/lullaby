@@ -180,6 +180,13 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The hosted card has the halo look. The brand's logo moves from above the card to its top: an icon, the deployment's
+  initial or Lullaby's mark sits in a field of dots that turns once every 90 seconds, with the name under it (a wide
+  logo shows as it is). The card sits in a tray, fields are filled wells with a lock or address icon, and the rule
+  before the other ways in is dashed. The first page arrives in order (the card, the dots, the mark, then each row),
+  the primary's label rolls to its "…ing" label, and the password's eye turns as it swaps. Reduced motion and
+  `motion = "off"` keep the page still. Custom CSS that placed the `logo` part above the card gets it inside `card`
+  now; part names are unchanged. The web app adds `motion` 14 for the label roll and the icon swap.
 - `totp-rs` 6; codes, secrets and otpauth URLs are unchanged.
 - `openidconnect` 4.1 (was 4.0.1). With it, `p256` and `p384` 0.13, `crypto-bigint` 0.5 and `curve25519-dalek` 4 leave
   the build, so their advisories (RUSTSEC-2026-0387, RUSTSEC-2026-0620) are no longer waived. `rsa` 0.9 stays only

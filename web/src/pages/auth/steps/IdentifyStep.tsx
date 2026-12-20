@@ -4,10 +4,10 @@
  * typed, reports it, and shows its refusal.
  */
 import { useEffect, useRef, useState } from 'react'
-import { Building2, Server } from 'lucide-react'
+import { AtSign, Building2, Mail, Server, Smartphone } from 'lucide-react'
 import { ErrorMessage } from '@/components/feedback/ErrorMessage'
 import { Button } from '@/components/shadcn/button'
-import { InputGroup, InputGroupInput } from '@/components/shadcn/input-group'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/shadcn/input-group'
 import { Notice, SoftField } from '@/components/soft/soft-kit'
 import { LegalLine, OtherWays, StepHeader, SubmitButton } from '@/pages/auth/signin-parts'
 import type { StepProps } from '@/flows/types'
@@ -99,6 +99,9 @@ export function IdentifyStep({ ctx, report, status, captcha, config, direction }
       <form onSubmit={submit} className="flex flex-col gap-5">
         <SoftField label={copy.label} htmlFor="identifier">
           <InputGroup>
+            <InputGroupAddon align="inline-start" className="sf__field-icon">
+              {config.identifierType === 'email' ? <Mail aria-hidden /> : config.identifierType === 'phone' ? <Smartphone aria-hidden /> : <AtSign aria-hidden />}
+            </InputGroupAddon>
             <InputGroupInput
               id="identifier"
               name="identifier"

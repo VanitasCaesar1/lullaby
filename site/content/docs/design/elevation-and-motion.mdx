@@ -19,10 +19,11 @@ Four elevation roles, and motion from three durations and two easings. Both are 
   `--lx-ease-standard` and `--lx-ease-out` for anything entering.
 - Exits take about 70% of the enter time (`--lx-duration-exit`).
 - Nothing someone tapped eases in; nothing grows from zero (overlays start at 96–97%).
-- No motion nobody caused: no decorative animation on the hosted pages, and nothing loops except a skeleton's pulse
-  and a spinner.
-- Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. No motion library, and no
-  `tw-animate-css`.
+- No motion nobody caused, with one exception: the halo's dots on the hosted card turn once every 90 seconds. Nothing
+  else loops except a skeleton's pulse and a spinner.
+- Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. Anything that needs an exit
+  animation inside a component (a rolling label, an icon that swaps) uses `motion` (`motion/react`); everything else
+  is CSS. No `tw-animate-css`.
 - `prefers-reduced-motion` turns movement off. An operator may switch the hosted pages' motion off, never speed it up.
 
 ## Elevation
@@ -57,9 +58,23 @@ operator's own background.
 | `--lx-ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Anything entering |
 
 The keyframe utilities `animate-fade-in`, `animate-fade-up`, `animate-scale-in`, `animate-slide-left` and
-`animate-slide-right` run at `--lx-duration-base` with `--lx-ease-out`. The hosted card rises once when the page
-loads, from 40% opacity and 8px down, never from fully transparent, so it shows even when the animation doesn't run.
-A button moves down 1px while pressed.
+`animate-slide-right` run at `--lx-duration-base` with `--lx-ease-out`. A button moves down 1px while pressed.
+
+### The hosted card's arrival
+
+The first hosted page arrives in order, once (`data-arrive` on the frame, `web/src/styles/signin-frame.css`). Its
+timings are the frame's own, longer than the tokens', because they play once per visit:
+
+| What | Moves | Time |
+|---|---|---|
+| The card in its tray | fades in, rises 24px and grows from 97% | 900ms |
+| The halo's dots | fade in, grow from 80% and unwind 30° | 1400ms, after 150ms |
+| The brand's mark | springs in from 40% with a little overshoot | 800ms, after 300ms |
+| Each row of the step | fades in, rises 14px and un-blurs from 6px, 55ms after the row above | 700ms, from 250ms |
+
+Later steps slide in as before. After the arrival the dots keep turning, once every 90 seconds. On the card, the
+full-width buttons lift 1px under the pointer and press to 98.5%; the primary's label rolls (the old one leaves
+upwards as the new one rises, 250ms) and the password field's eye turns as it swaps (200ms).
 
 ## Overlays
 
@@ -82,9 +97,10 @@ With `prefers-reduced-motion: reduce`:
 - `--lx-duration-fast` becomes 0 and `--lx-duration-slow` becomes the base duration;
 - every animation and transition runs in 0.01ms, and scrolling is instant;
 - overlays keep a short fade, but don't grow or slide;
-- the hosted card doesn't rise.
+- the hosted card doesn't arrive in order and the halo's dots stand still.
 
 ## Motion off
 
-An operator's `motion = "off"` sets every duration on the hosted frame to 0 and stops the frame's animations. It can't
-make anything faster, and the visitor's reduced-motion setting wins either way.
+An operator's `motion = "off"` sets every duration on the hosted frame to 0 and stops the frame's animations,
+including the arrival and the halo's turn. It can't make anything faster, and the visitor's reduced-motion setting
+wins either way.
