@@ -27,6 +27,9 @@ Four elevation roles, and motion from three durations and two easings. Both are 
   animation inside a component (a rolling label, an icon that swaps) uses `motion` (`motion/react`); the
   springs of a `PressChip`'s press and settle; everything else is CSS. No `tw-animate-css`.
 - `prefers-reduced-motion` turns movement off. An operator may switch the hosted pages' motion off, never speed it up.
+- A drop target (the console's Branding uploads) pulls toward a file carried over it by at most 4px and grows by 1.2%,
+  and settles when the file lands. An image's preview comes up as grain in under 600ms. With reduced motion the target
+  shows its outline and caption and nothing moves. The real file input stays for click and keyboard. A file dropped beside a target is ignored, never opened by the browser.
 
 ## Elevation
 

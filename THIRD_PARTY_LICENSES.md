@@ -312,6 +312,7 @@ Lullaby's own tokens and words; no Pin UI name, mark, image, sound or font is us
 downloaded source, so the copyright line names the project.
 
 - Halo Sign In: the hosted sign-in's halo, tray and arrival (`web/src/components/auth/SignInFrame.tsx`).
+- Dynamic Drop Zone and Cover Drop: the Branding upload drop zone (`web/src/components/dashboard/DropZone.tsx`).
 - Chips: the press-in chip (`web/src/components/soft/PressChip.tsx`).
 - Add Member: the console people picker (`web/src/components/dashboard/PeoplePicker.tsx`).
 - Search Card: the console quick search card and its Recent list (`web/src/components/shell/QuickSearch.tsx`).
