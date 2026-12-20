@@ -193,6 +193,12 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
   the primary's label rolls to its "…ing" label, and the password's eye turns as it swaps. Reduced motion and
   `motion = "off"` keep the page still. Custom CSS that placed the `logo` part above the card gets it inside `card`
   now; part names are unchanged. The web app adds `motion` 14 for the label roll and the icon swap.
+- The hosted recovery page "How can we check it's you?" offers its ways as snap rows: an icon tile and a label held a
+  few pixels apart close on each other when one is picked, and the label's fill wipes in. The row stays together while
+  the call runs and springs apart if it is refused. The rows are still buttons and what picking reports is unchanged.
+  On this page the `button` part (`secondary`) wraps both halves and the gap between them, so custom CSS that gives
+  secondary buttons a background or border paints one block behind the whole row; the label's own fill has no part
+  name yet. Reduced motion and `motion = "off"` skip the travel and show the picked state at once.
 - `totp-rs` 6; codes, secrets and otpauth URLs are unchanged.
 - `openidconnect` 4.1 (was 4.0.1). With it, `p256` and `p384` 0.13, `crypto-bigint` 0.5 and `curve25519-dalek` 4 leave
   the build, so their advisories (RUSTSEC-2026-0387, RUSTSEC-2026-0620) are no longer waived. `rsa` 0.9 stays only

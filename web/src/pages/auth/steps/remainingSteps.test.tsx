@@ -49,6 +49,22 @@ describe('recovery screens', () => {
     expect(last()).toEqual({ type: 'submit', value: { value: 'email_code' } })
   })
 
+  it('the row picked snaps together while the call runs, and lets go when it is refused', () => {
+    const view = show(<RecoverChooseStep {...props()} />)
+    const rows = () => screen.getAllByRole('button').filter((b) => b.classList.contains('sf__snap'))
+    expect(rows()).toHaveLength(3)
+    expect(rows().some((b) => b.hasAttribute('data-picked'))).toBe(false)
+    click(/Email a code to me/)
+    // the call runs (the flow sets pending with the click): every row is disabled, the picked one stays together
+    view.rerender(<MemoryRouter><RecoverChooseStep {...props({ status: { pending: true } })} /></MemoryRouter>)
+    expect(screen.getByRole('button', { name: /Email a code to me/ }).hasAttribute('data-picked')).toBe(true)
+    expect(rows().filter((b) => b.hasAttribute("data-picked"))).toHaveLength(1)
+    expect((screen.getByRole('button', { name: /Use a backup code/ }) as HTMLButtonElement).disabled).toBe(true)
+    // refused: the page is back and the halves spring apart
+    view.rerender(<MemoryRouter><RecoverChooseStep {...props({ status: { error: 'No', failures: 1 } })} /></MemoryRouter>)
+    expect(rows().some((b) => b.hasAttribute('data-picked'))).toBe(false)
+  })
+
   it('a backup code is asked for in a labelled field; a new code is a submit that says so', () => {
     show(<RecoverCodeStep {...props({ ctx: { data: { recovery: { rung: 'backup_code' } } } })} />)
     fireEvent.change(screen.getByLabelText('Backup code'), { target: { value: ' abcd-efgh ' } })

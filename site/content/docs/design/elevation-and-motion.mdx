@@ -82,6 +82,14 @@ foreground, pops in one after another, 80ms apart from 450ms; the last, a dot, o
 is decoration and hidden from assistive technology. With reduced motion or `data-motion="off"` it fades in and nothing
 moves. The "Email me a sign-in link" button rolls its label to "Sending link…" the way the primary does.
 
+### Snap rows
+
+Where a hosted page offers ways to go on (the recovery choice), each way is a swatch and a label held 6px apart.
+Picking one closes the gap: both halves travel 3.5px towards each other in 280ms (out, then a half-pixel recoil, then
+settle), 90ms later the swatch fills with the accent and the label's wash wipes in from the left (320ms). Letting go
+springs them apart. Hovering teases them 0.75px closer and a press gives to 98.5%. The row stays together while the
+call runs. With reduced motion or `motion = "off"` nothing travels; the picked state shows at once.
+
 ### The code field
 
 The verification code is one real input with one cell per digit drawn over it (`OtpField`,
