@@ -43,7 +43,7 @@ webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation",
 url = "2.5"
 hmac = "0.13"
 hex = "0.4"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 # SMTP email provider (email.rs): message building and an async SMTP client with STARTTLS/TLS
 # through native-tls, which reqwest already builds.
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-native-tls"] }

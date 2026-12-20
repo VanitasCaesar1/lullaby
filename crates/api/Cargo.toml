@@ -40,7 +40,7 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 hmac = "0.13" # keyed hashes of addresses, devices and identifiers (protection.rs)
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 urlencoding = "2.1"
 http = "1.0"
 ammonia = { workspace = true }
@@ -64,7 +64,7 @@ async-trait = { workspace = true }
 # SAML handler tests build an IdP in-process (key, certificate, signed responses).
 samael = { workspace = true }
 openssl = { workspace = true }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 uuid = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
