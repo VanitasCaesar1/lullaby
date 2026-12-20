@@ -28,6 +28,7 @@ export function MfaChallengeStep({ ctx, report, status, direction }: StepProps) 
       <form onSubmit={(e) => { e.preventDefault(); verify(code) }} className="flex flex-col gap-5">
         <OtpField
           value={code}
+          refusals={status.failures} network={status.network}
           onChange={(val) => { setCode(val); setError('') }}
           onComplete={(val) => { setCode(val); verify(val) }}
         />

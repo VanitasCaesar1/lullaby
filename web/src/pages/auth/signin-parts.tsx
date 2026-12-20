@@ -5,11 +5,11 @@
  */
 import type { ReactNode } from 'react'
 import { CardHeader } from '@/components/soft/soft-kit'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Check, Eye, EyeOff, Lock } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
+import { useReducedMotion } from '@/lib/use-reduced-motion'
 import { Button } from '@/components/shadcn/button'
-import { Input } from '@/components/shadcn/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/shadcn/input-group'
 import { SoftField } from '@/components/soft/soft-kit'
 import { useClientBranding } from '@/lib/branding'
@@ -160,12 +160,99 @@ export function SecurityNotice({ children, className }: { children: ReactNode; c
   return <div data-lx-part="security" className={className}>{children}</div>
 }
 
+/** How long a refused code shakes (or flashes), in ms. Matches `--sf-otp-shake` in signin-frame.css. */
+const OTP_REFUSAL_MS = 400
+
 /**
- * The verification code: one numeric field (paste works, non-digits are dropped), centred and spaced.
- * `onComplete` runs once the value reaches `length` digits, as the per-digit boxes' onComplete did.
+ * The one real input behind the cells. It owns the keyboard, paste, SMS autofill and the accessible name; the cells
+ * only draw what it holds. Adapted from Pin UI's Egg OTP (https://www.pinui.xyz, MIT licence).
+ * `SoftField` hands it `aria-describedby` and `aria-invalid`, so it is a component of its own.
+ */
+function OtpControl({
+  id, value, onChange, onComplete, length, autoFocus, refused, ...aria
+}: {
+  id: string
+  value: string
+  onChange: (next: string) => void
+  onComplete?: (code: string) => void
+  length: number
+  autoFocus: boolean
+  refused: boolean
+  'aria-describedby'?: string
+  'aria-invalid'?: boolean
+}) {
+  const [focused, setFocused] = useState(false)
+  // The hosted frame's MotionConfig covers its pages; the account page has none, so ask here too.
+  const reduced = useReducedMotion()
+  const active = Math.min(value.length, length - 1)
+  const take = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, length)
+    onChange(digits)
+    if (digits.length === length) onComplete?.(digits)
+    return digits
+  }
+  return (
+    <div data-otp-refused={refused ? '' : undefined} className="sf__otp">
+      <div aria-hidden className="sf__otp-row">
+        {Array.from({ length }, (_, i) => {
+          const digit = value[i]
+          return (
+            <span
+              key={i}
+              className="sf__otp-cell"
+              data-filled={digit ? '' : undefined}
+              data-active={focused && i === active ? '' : undefined}
+            >
+              {digit ? (
+                <motion.span
+                  key={`${i}${digit}`}
+                  className="tabular-nums"
+                  initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.9 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                >
+                  {digit}
+                </motion.span>
+              ) : focused && i === active ? <span className="sf__otp-caret" /> : null}
+            </span>
+          )
+        })}
+      </div>
+      <input
+        id={id}
+        name="code"
+        value={value}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={length}
+        autoFocus={autoFocus}
+        spellCheck={false}
+        className="sf__otp-input"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => { take(e.target.value) }}
+        onPaste={(e) => {
+          // A pasted "123 456" must land whole even though maxLength would cut the raw text.
+          const digits = e.clipboardData.getData('text').replace(/\D/g, '')
+          if (!digits) return
+          e.preventDefault()
+          take(digits)
+        }}
+        {...aria}
+      />
+    </div>
+  )
+}
+
+/**
+ * The verification code: one numeric field (paste works, non-digits are dropped) drawn as one cell per digit.
+ * `onComplete` runs once the value reaches `length` digits. `refusals` is the step's count of refused tries
+ * (`status.failures`) and `network` says the last one was a dropped connection, not a refused code: that one is
+ * counted but doesn't shake, as the step keeps the digits. Each refusal shakes the cells for 400ms (a danger flash of their border where motion is
+ * reduced or off). Clearing the value stays with the step (`useClearOnRefusal`).
  */
 export function OtpField({
-  value, onChange, onComplete, label, length = 6, autoFocus = true, id, error,
+  value, onChange, onComplete, label, length = 6, autoFocus = true, id, error, refusals, network,
 }: {
   value: string
   onChange: (next: string) => void
@@ -175,34 +262,35 @@ export function OtpField({
   autoFocus?: boolean
   id?: string
   error?: ReactNode
+  refusals?: number
+  network?: boolean
 }) {
   const auto = useId()
   const fieldId = id ?? auto
+  const [refused, setRefused] = useState(false)
+  const seen = useRef(refusals)
+  useEffect(() => {
+    if (refusals === undefined || refusals === seen.current) return
+    seen.current = refusals
+    if (network) {
+      setRefused(false) // a dropped connection right after a refusal must not leave the danger state on
+      return
+    }
+    setRefused(true)
+    const timer = setTimeout(() => setRefused(false), OTP_REFUSAL_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `network` belongs to the refusal that just arrived
+  }, [refusals])
   return (
     <SoftField label={label ?? tr('parts.code_label', "6-digit verification code")} htmlFor={fieldId} error={error}>
-      <Input
+      <OtpControl
         id={fieldId}
-        name="code"
         value={value}
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={length}
-        placeholder={'0'.repeat(length)}
+        onChange={onChange}
+        onComplete={onComplete}
+        length={length}
         autoFocus={autoFocus}
-        className="h-12 text-center text-xl font-semibold tracking-[0.4em] placeholder:tracking-[0.4em]"
-        onChange={(e) => {
-          const digits = e.target.value.replace(/\D/g, '').slice(0, length)
-          onChange(digits)
-          if (digits.length === length) onComplete?.(digits)
-        }}
-        onPaste={(e) => {
-          // A pasted "123 456" must land whole even though maxLength would cut the raw text.
-          const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, length)
-          if (!digits) return
-          e.preventDefault()
-          onChange(digits)
-          if (digits.length === length) onComplete?.(digits)
-        }}
+        refused={refused}
       />
     </SoftField>
   )

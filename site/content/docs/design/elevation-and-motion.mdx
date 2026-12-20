@@ -76,6 +76,15 @@ Later steps slide in as before. After the arrival the dots keep turning, once ev
 full-width buttons lift 1px under the pointer and press to 98.5%; the primary's label rolls (the old one leaves
 upwards as the new one rises, 250ms) and the password field's eye turns as it swaps (200ms).
 
+### The code field
+
+The verification code is one real input with one cell per digit drawn over it (`OtpField`,
+`web/src/pages/auth/signin-parts.tsx`). Each cell is a filled well like the other fields, with the card's colour, the
+ring and a steady caret on the active one. A digit springs up into its cell. When the step refuses a code (not when the
+connection drops) the cells
+shake sideways for 400ms and the step empties the field. With reduced motion or `motion = "off"` nothing shakes: the
+cells' border turns danger for the same 400ms.
+
 ## Overlays
 
 Base UI marks an opening popup with `data-starting-style` and a closing one with `data-ending-style`, and waits for the
@@ -97,7 +106,8 @@ With `prefers-reduced-motion: reduce`:
 - `--lx-duration-fast` becomes 0 and `--lx-duration-slow` becomes the base duration;
 - every animation and transition runs in 0.01ms, and scrolling is instant;
 - overlays keep a short fade, but don't grow or slide;
-- the hosted card doesn't arrive in order and the halo's dots stand still.
+- the hosted card doesn't arrive in order and the halo's dots stand still;
+- a refused code doesn't shake the code field; its cells' border flashes danger instead.
 
 ## Motion off
 

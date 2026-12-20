@@ -48,6 +48,7 @@ export function CodeStep({ ctx, report, status, captcha, direction }: StepProps)
       <form onSubmit={(e) => { e.preventDefault(); verify(code) }} className="flex flex-col gap-5">
         <OtpField
           value={code}
+          refusals={status.failures} network={status.network}
           onChange={(val) => { setCode(val); setError('') }}
           // Auto-submit with the value directly: state would still hold the last digit's predecessor.
           onComplete={(val) => { setCode(val); verify(val) }}

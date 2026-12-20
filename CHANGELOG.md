@@ -180,6 +180,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The hosted code field draws one cell per digit over the same single input, so paste, SMS autofill and screen
+  readers work as before. The active cell has a steady caret, a digit springs into its cell, and a refused code shakes the
+  cells for 400ms (a danger flash of their border with reduced motion or `motion = "off"`). Part names are unchanged.
 - The hosted card has the halo look. The brand's logo moves from above the card to its top: an icon, the deployment's
   initial or Lullaby's mark sits in a field of dots that turns once every 90 seconds, with the name under it (a wide
   logo shows as it is). The card sits in a tray, fields are filled wells with a lock or address icon, and the rule
