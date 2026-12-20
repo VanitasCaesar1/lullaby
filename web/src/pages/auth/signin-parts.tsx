@@ -64,7 +64,7 @@ export function SubmitButton({
 const ROLL = { duration: 0.25, ease: [0.16, 1, 0.3, 1] } as const
 
 /** One label of a rolling button. On its way out it is hidden from assistive technology, so the name stays one label. */
-function RollingLabel({ children }: { children: ReactNode }) {
+export function RollingLabel({ children }: { children: ReactNode }) {
   const present = useIsPresent()
   return (
     <motion.span

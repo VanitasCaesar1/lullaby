@@ -18,7 +18,7 @@ Four elevation roles, and motion from three durations and two easings. Both are 
 - Motion uses the tokens: `--lx-duration-fast` (120ms), `--lx-duration-base` (200ms), `--lx-duration-slow` (320ms),
   `--lx-ease-standard` and `--lx-ease-out` for anything entering.
 - Exits take about 70% of the enter time (`--lx-duration-exit`).
-- Nothing someone tapped eases in; nothing grows from zero (overlays start at 96–97%).
+- Nothing someone tapped eases in; nothing grows from zero (overlays start at 96–97%). The tile and envelope on the waiting step after an emailed sign-in link are the one named exception: decoration that nobody tapped, which grows from 30–50%.
 - No motion nobody caused, with one exception: the halo's dots on the hosted card turn once every 90 seconds. Nothing
   else loops except a skeleton's pulse and a spinner.
 - Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. Anything that needs an exit
@@ -75,6 +75,12 @@ timings are the frame's own, longer than the tokens', because they play once per
 Later steps slide in as before. After the arrival the dots keep turning, once every 90 seconds. On the card, the
 full-width buttons lift 1px under the pointer and press to 98.5%; the primary's label rolls (the old one leaves
 upwards as the new one rises, 250ms) and the password field's eye turns as it swaps (200ms).
+
+The waiting step after an emailed sign-in link has its own small arrival. A 64px tile in the accent's soft colour drops
+in on a spring (from 50%, 10px low and tilted 8°, after 100ms). Then an envelope of five pieces, in the accent's
+foreground, pops in one after another, 80ms apart from 450ms; the last, a dot, overshoots to 115% and settles. The tile
+is decoration and hidden from assistive technology. With reduced motion or `data-motion="off"` it fades in and nothing
+moves. The "Email me a sign-in link" button rolls its label to "Sending link…" the way the primary does.
 
 ### The code field
 

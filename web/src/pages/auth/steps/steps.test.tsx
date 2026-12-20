@@ -24,6 +24,8 @@ import { SsoChoiceStep } from './SsoChoiceStep'
 import { SsoOrganizationStep } from './SsoOrganizationStep'
 import { TermsStep } from './TermsStep'
 import { LockoutNotice } from './shared'
+import * as apiHelpers from '@/lib/api-helpers'
+
 
 const IDLE: StepStatus = { pending: false, error: '', network: false, failures: 0, notice: '', lockout: null, resend: 0 }
 const reports: FlowEvent[] = []
@@ -50,7 +52,7 @@ beforeEach(() => {
   // The brand and the public sign-in experience are not what these tests are about.
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('identify/identifier', () => {
   it('reports the address the person typed, once it is valid', () => {
@@ -175,6 +177,21 @@ describe('the code steps', () => {
     expect(last()).toEqual({ type: 'resend' })
   })
 
+  it('rolls the emailed-link button to "Sending link…" only after it is pressed', async () => {
+    vi.spyOn(apiHelpers, 'fetchMagicLinkEnabled').mockResolvedValue(true)
+    const { rerender } = show(<CodeStep {...stepProps({ ctx })} />)
+    const button = await screen.findByRole('button', { name: 'Email me a sign-in link' })
+    // A code being checked is not a link being sent.
+    rerender(<MemoryRouter><CodeStep {...stepProps({ ctx, status: { pending: true } })} /></MemoryRouter>)
+    expect(screen.queryByText('Sending link…')).toBeNull()
+    rerender(<MemoryRouter><CodeStep {...stepProps({ ctx })} /></MemoryRouter>)
+    fireEvent.click(button)
+    expect(last()).toEqual({ type: 'submit', value: { via: 'magic-link' } })
+    rerender(<MemoryRouter><CodeStep {...stepProps({ ctx, status: { pending: true } })} /></MemoryRouter>)
+    const shown = [...document.querySelectorAll('button span:not([aria-hidden])')].map((n) => n.textContent?.trim())
+    expect(shown).toContain('Sending link…')
+  })
+
   it('words an SMS code for a phone number', () => {
     show(<CodeStep {...stepProps({ ctx: { identifier: '+14155550123', data: {} } })} />)
     expect(screen.getByRole('heading').textContent).toBe('Verify your phone')
@@ -261,6 +278,14 @@ describe('the other methods', () => {
     expect(last()).toEqual({ type: 'submit', value: { via: 'password' } })
     click('Email me a code')
     expect(last()).toEqual({ type: 'submit', value: { via: 'code' } })
+  })
+
+  it('the waiting step shows its envelope tile: five pieces, hidden from assistive technology', () => {
+    show(<MagicLinkSentStep {...stepProps()} />)
+    const tile = screen.getByTestId('mail-tile')
+    expect(tile.getAttribute('aria-hidden')).toBe('true')
+    expect(tile.querySelectorAll('[data-piece]').length).toBe(5)
+    expect(tile.className).toContain('--lx-accent-soft')
   })
 
   it('the waiting step offers a code only while it still knows the address', () => {

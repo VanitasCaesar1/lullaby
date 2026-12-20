@@ -49,6 +49,7 @@ export const hi: Record<string, string> = {
   "ul.verify_and_continue": "वेरिफ़ाई करें और जारी रखें",
   "ul.didn_t_receive_the_code_resend": "कोड नहीं मिला? फिर से भेजें",
   "ul.email_me_a_sign_in_link": "मुझे साइन इन लिंक ईमेल करें",
+  "ul.sending_link": "लिंक भेजा जा रहा है…",
   "ul.other_sign_in_methods": "साइन इन के दूसरे तरीके",
   "ul.use_password_instead": "इसके बजाय पासवर्ड इस्तेमाल करें",
   "ul.use_passkey_instead": "इसके बजाय पासकी इस्तेमाल करें",
