@@ -312,6 +312,7 @@ Lullaby's own tokens and words; no Pin UI name, mark, image, sound or font is us
 downloaded source, so the copyright line names the project.
 
 - Halo Sign In: the hosted sign-in's halo, tray and arrival (`web/src/components/auth/SignInFrame.tsx`).
+- Search Card: the console quick search card and its Recent list (`web/src/components/shell/QuickSearch.tsx`).
 - Selection List: the recovery choice's snap rows (`web/src/pages/auth/snap-choice.tsx`).
 - Pixelkit Sign In: the tile on the magic-link sent step (`web/src/pages/auth/steps/MagicLinkSentStep.tsx`).
 - Egg OTP: the code field's cells and shake (`OtpField` in `web/src/pages/auth/signin-parts.tsx`).

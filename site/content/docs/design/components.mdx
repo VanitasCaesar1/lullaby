@@ -232,7 +232,11 @@ inline.
   others are icon buttons with a name and a tooltip. The tab follows the route and a click only switches the list
   (a short crossfade with a 12px slide towards the tab, exits at 70%, none with reduced motion); a person who is not
   a console member has only You and sees no strip. ⌘K (Ctrl+K elsewhere) opens a dialog with a combobox over every
-  page the person can open, across the tabs; pages only. The phase line is a 20px `HalftoneMoon` and tonight's phase name in `caption`
+  page the person can open, across the tabs; pages only. The card grows out of the search field (a move and a scale
+  from the field's box, the pages settling in one after another) and closes back in 70% of the time; with reduced
+  motion it only fades. Escape closes it and focus returns to the field. With the field empty, a "Recent" row with a
+  "Clear" button lists the last five pages opened from the search, ahead of the rest; they are kept in this browser
+  (`localStorage`, page paths only) and a page the person can no longer open is left out. The phase line is a 20px `HalftoneMoon` and tonight's phase name in `caption`
   ("Waning crescent tonight"), plain text, not a control. The page sits on an inset panel (`--lx-surface`, step 5
   corners, a 1px `--lx-border` edge, no shadow). The bar with the sidebar toggle and a breadcrumb (section, then
   page) is the first child of the page frame's scroll area, sticky and 56px tall: over the sky panel it is

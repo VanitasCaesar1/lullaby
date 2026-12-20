@@ -266,6 +266,52 @@ body {
   transition-duration: var(--lx-duration-exit);
 }
 
+/* The quick search grows out of the search field: Quick search sets --qs-dx, --qs-dy, --qs-sx and --qs-sy (the field's
+   box against the card's) and the card runs from there to its own box. The body fades in a little after, then the pages
+   settle in one by one. Closing runs it back in 70% of the time. With reduced motion it only fades. */
+[data-slot="dialog-content"][data-quick-search] {
+  --qs-morph: calc(var(--lx-duration-slow) * 1.25);
+  transform-origin: 0 0;
+  transition:
+    opacity var(--lx-duration-fast) var(--lx-ease-out),
+    transform var(--qs-morph) var(--lx-ease-out);
+}
+[data-slot="dialog-content"][data-quick-search]:is([data-starting-style], [data-ending-style]) {
+  scale: 1;
+  transform: translate(var(--qs-dx, 0px), var(--qs-dy, 8px)) scale(var(--qs-sx, 0.97), var(--qs-sy, 0.97));
+}
+[data-slot="dialog-content"][data-quick-search][data-ending-style] {
+  transition-duration: calc(var(--lx-duration-fast) * 0.7), calc(var(--qs-morph) * 0.7);
+}
+[data-quick-search-body] {
+  transition: opacity var(--lx-duration-base) var(--lx-ease-out) calc(var(--lx-duration-fast) * 1.5);
+}
+[data-quick-search]:is([data-starting-style], [data-ending-style]) [data-quick-search-body] {
+  opacity: 0;
+  transition-delay: 0ms;
+  transition-duration: calc(var(--lx-duration-fast) * 0.7);
+}
+[data-quick-search-body][data-intro] [data-slot="combobox-item"] {
+  animation: fade-up var(--lx-duration-base) var(--lx-ease-out) both;
+  animation-delay: calc(var(--lx-duration-base) + var(--qs-i, 0) * var(--lx-duration-fast) * 0.3);
+}
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(3) { --qs-i: 1; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(4) { --qs-i: 2; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(5) { --qs-i: 3; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(6) { --qs-i: 4; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(7) { --qs-i: 5; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(8) { --qs-i: 6; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(9) { --qs-i: 7; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(10) { --qs-i: 8; }
+[data-quick-search-body][data-intro] [data-slot="combobox-item"]:nth-child(n+11) { --qs-i: 9; }
+[data-quick-search-body][data-intro] [data-slot="combobox-group"]:nth-child(2) [data-slot="combobox-item"] { animation-delay: calc(var(--lx-duration-base) + (var(--qs-i, 0) + 5) * var(--lx-duration-fast) * 0.3); }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="dialog-content"][data-quick-search]:is([data-starting-style], [data-ending-style]) { transform: none; }
+  [data-slot="dialog-content"][data-quick-search] { transition: opacity var(--lx-duration-base) var(--lx-ease-out); }
+  [data-slot="dialog-content"][data-quick-search][data-ending-style] { transition-duration: var(--lx-duration-exit); }
+  [data-quick-search-body][data-intro] [data-slot="combobox-item"] { animation: none; }
+}
+
 /* Below 768px the sidebar is a sheet; its slot is the sidebar's, so it takes the sheet's slide here. */
 [data-slot="sidebar"][data-mobile="true"] {
   --sidebar-width: 18rem;
