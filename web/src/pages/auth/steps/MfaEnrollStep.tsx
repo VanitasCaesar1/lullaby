@@ -95,6 +95,7 @@ export function MfaEnrollStep({ ctx, report, status, direction }: StepProps) {
 
           <OtpField
             value={code}
+            refusals={status.failures} network={status.network}
             onChange={(val) => { setCode(val); setError('') }}
             onComplete={(val) => { setCode(val); enable(val) }}
           />

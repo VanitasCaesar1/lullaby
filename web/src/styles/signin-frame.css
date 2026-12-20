@@ -403,9 +403,9 @@
   background: var(--lx-bg-subtle);
   padding-inline: 1rem;
   transition:
-    background-color var(--lx-duration-base) var(--sf-ease),
-    border-color var(--lx-duration-fast) var(--sf-ease),
-    box-shadow var(--lx-duration-fast) var(--sf-ease);
+    background-color var(--lx-duration-base) var(--sf-ease, var(--lx-ease-out)),
+    border-color var(--lx-duration-fast) var(--sf-ease, var(--lx-ease-out)),
+    box-shadow var(--lx-duration-fast) var(--sf-ease, var(--lx-ease-out));
 }
 @media (hover: hover) {
   .sf__card [data-slot='input']:hover:not(:focus),
@@ -414,7 +414,7 @@
 .sf__card [data-slot='input']:focus,
 .sf__card [data-slot='input-group']:focus-within { background: var(--lx-surface); }
 /* An icon at the start of a field (the address, the password): quiet until the field is focused. */
-.sf__card [data-slot='input-group-addon'].sf__field-icon { padding-inline-end: 0.25rem; color: var(--lx-fg-subtle); transition: color var(--lx-duration-base) var(--sf-ease); }
+.sf__card [data-slot='input-group-addon'].sf__field-icon { padding-inline-end: 0.25rem; color: var(--lx-fg-subtle); transition: color var(--lx-duration-base) var(--sf-ease, var(--lx-ease-out)); }
 .sf__card [data-slot='input-group-addon'].sf__field-icon svg { width: 1.125rem; height: 1.125rem; }
 .sf__card [data-slot='input-group']:focus-within .sf__field-icon { color: var(--lx-fg-muted); }
 .sf__card [data-slot='input-group'] { padding-inline: 1rem 0; }
@@ -447,4 +447,72 @@
 .sf__card [data-slot='button'][data-variant='outline'] svg { color: var(--sf-ink-2); }
 .sf__card ::placeholder { color: var(--sf-muted); font-weight: 400; opacity: 1; }
 
+/* ── The code field ────────────────────────────────────────────────────
+   One cell per digit, drawn over the one real input (`OtpField` in signin-parts.tsx). The cells are the same filled
+   wells as the other fields: the subtle ground inside the 3:1 line, the card's colour with the ring on the active
+   cell. The input covers them, transparent, so paste, autofill and screen readers talk to it alone. A refused code
+   shakes the row for 400ms; where motion is reduced or off, the cells' border flashes danger instead. */
+.sf__otp { --sf-otp-shake: 400ms; position: relative; }
+.sf__otp-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.5rem; user-select: none; }
+.sf__otp-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: var(--lx-input-height);
+  border: 1px solid var(--lx-border-strong);
+  border-radius: var(--lx-radius-control);
+  background: var(--lx-bg-subtle);
+  color: var(--lx-fg);
+  font-size: var(--text-title-sm);
+  font-weight: 500;
+  line-height: 1;
+  transition:
+    background-color var(--lx-duration-base) var(--sf-ease, var(--lx-ease-out)),
+    border-color var(--lx-duration-fast) var(--sf-ease, var(--lx-ease-out)),
+    box-shadow var(--lx-duration-fast) var(--sf-ease, var(--lx-ease-out));
+}
+.sf__otp-cell[data-active] {
+  background: var(--lx-surface);
+  border-color: var(--lx-ring);
+  box-shadow: 0 0 0 1px var(--lx-ring);
+}
+.sf__otp-caret {
+  width: 2px;
+  height: 1.5rem;
+  border-radius: 1px;
+  background: var(--lx-fg);
+}
+.sf__otp-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: var(--text-input);
+  opacity: 0;
+  outline: none;
+}
+/* The one focus ring (index.css), drawn round the whole row since the input itself is invisible. */
+.sf__otp:has(.sf__otp-input:focus-visible) .sf__otp-row { outline: 2px solid var(--lx-ring); outline-offset: 2px; border-radius: var(--lx-radius-control); }
+.sf__otp:has(.sf__otp-input[aria-invalid='true']) .sf__otp-cell:not([data-active]) { border-color: var(--lx-danger-fg); }
+.sf__otp[data-otp-refused] .sf__otp-row { animation: sf-otp-shake var(--sf-otp-shake) var(--lx-ease-out) both; }
+/* The danger border is a state held for the 400ms, not an animation, so reduced motion (which makes every animation
+   instant) still shows it. */
+.sf__otp[data-otp-refused] .sf__otp-cell { border-color: var(--lx-danger-fg); box-shadow: none; }
+@keyframes sf-otp-shake {
+  0%, 100% { transform: translateX(0); }
+  15% { transform: translateX(-8px); }
+  35% { transform: translateX(7px); }
+  55% { transform: translateX(-5px); }
+  75% { transform: translateX(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf__otp[data-otp-refused] .sf__otp-row { animation: none; }
+}
+.sf[data-motion='off'] .sf__otp[data-otp-refused] .sf__otp-row { animation: none; }
 }

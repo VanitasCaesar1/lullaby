@@ -63,7 +63,7 @@ export function OrgSetupCodeStep({ ctx, report, status }: StepProps) {
       </StepHeader>
       {sent ? (
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); verify(code) }} className="flex flex-col gap-4">
-          <OtpField value={code} onChange={setCode} onComplete={verify} />
+          <OtpField value={code} onChange={setCode} onComplete={verify} refusals={status.failures} network={status.network} />
           <ErrorMessage error={status.error} />
           <SubmitButton pending={status.pending} busy={tr('common.checking', "Checking…")} disabled={code.length !== 6}>{tr('common.continue', "Continue")}</SubmitButton>
           <Button type="button" variant="ghost" onClick={() => { setCode(''); report({ type: 'submit', value: { send: true } }) }} disabled={status.pending}>{tr('common.send_new_code', "Send a new code")}</Button>
