@@ -515,4 +515,80 @@
   .sf__otp[data-otp-refused] .sf__otp-row { animation: none; }
 }
 .sf[data-motion='off'] .sf__otp[data-otp-refused] .sf__otp-row { animation: none; }
+
+/* ── Snap rows (pages/auth/snap-choice.tsx) ───────────────────────────────────────────
+   A swatch and a label held a few pixels apart; a picked row closes the gap (motion does the travel) and the label's
+   fill wipes in. The colours and the wipe are transitions, so reduced motion and motion off make them instant. */
+.sf__snap {
+  /* A frame token: the gap between the halves; snap-choice.tsx says the same in px. */
+  --sf-snap-gap: 6px;
+  display: flex;
+  width: 100%;
+  align-items: stretch;
+  gap: var(--sf-snap-gap);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  color: var(--sf-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sf__snap:disabled:not([data-picked]) { opacity: 0.5; cursor: default; }
+.sf__snap:disabled { cursor: default; }
+.sf__snap-swatch,
+.sf__snap-label {
+  transition: background-color var(--lx-duration-base) var(--lx-ease-out);
+  transition-delay: 0s;
+}
+.sf__snap-swatch {
+  display: grid;
+  flex-shrink: 0;
+  width: calc(var(--lx-space-4) * 3.5);
+  place-items: center;
+  border-radius: var(--lx-radius-4) var(--lx-radius-1) var(--lx-radius-1) var(--lx-radius-4);
+  background: var(--lx-accent-soft);
+  color: var(--lx-accent-fg);
+  transition-property: background-color, color;
+}
+.sf__snap-label {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: var(--lx-space-4);
+  border-radius: var(--lx-radius-1) var(--lx-radius-4) var(--lx-radius-4) var(--lx-radius-1);
+  background: var(--lx-bg-subtle);
+}
+.sf__snap-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--lx-accent-soft);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--lx-duration-slow) var(--lx-ease-out);
+}
+.sf__snap-text { position: relative; display: block; }
+.sf__snap-title { display: block; font-size: var(--text-body); font-weight: 500; line-height: var(--text-body--line-height); color: var(--sf-ink); }
+.sf__snap-hint { display: block; margin-top: calc(var(--lx-space-1) / 2); font-size: var(--text-label); font-weight: 400; line-height: var(--text-label--line-height); color: var(--sf-ink-2); }
+@media (hover: hover) {
+  .sf__snap:not(:disabled):not([data-picked]):hover .sf__snap-label { background: var(--lx-hover-strong); }
+}
+/* Picked: the swatch fills with the accent as the halves touch, and the label's wash wipes in from the left. */
+.sf__snap[data-picked] .sf__snap-swatch {
+  background: var(--lx-solid);
+  color: var(--lx-on-solid);
+  transition-delay: 90ms;
+}
+.sf__snap[data-picked] .sf__snap-fill { clip-path: inset(0 0 0 0); transition-delay: 90ms; }
+/* Motion off: the picked state shows at once, with no delay. */
+@media (prefers-reduced-motion: reduce) {
+  .sf__snap[data-picked] .sf__snap-swatch,
+  .sf__snap[data-picked] .sf__snap-fill { transition-delay: 0s; }
+}
+.sf[data-motion='off'] .sf__snap[data-picked] .sf__snap-swatch,
+.sf[data-motion='off'] .sf__snap[data-picked] .sf__snap-fill { transition-delay: 0s; }
+
 }

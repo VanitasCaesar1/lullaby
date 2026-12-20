@@ -13,8 +13,5 @@
   },
   "pages/auth/steps/OrgSetupSteps.tsx": {
     "radius-name": 5
-  },
-  "pages/auth/steps/RecoverChooseStep.tsx": {
-    "radius-name": 1
   }
 }

@@ -1,10 +1,13 @@
 /**
  * `recovery/choose`: the ways back into an account (a text, an email, a backup code). Choosing one reports it; the flow
- * sends the code, and comes back here for a second, different way when the account needs two.
+ * sends the code, and comes back here for a second, different way when the account needs two. The row picked snaps
+ * together (pages/auth/snap-choice.tsx) while the call runs.
  */
+import { useState } from 'react'
 import { KeyRound, Mail, MessageSquare } from 'lucide-react'
 import { ErrorMessage } from '@/components/feedback/ErrorMessage'
 import { BackButton, StepHeader } from '@/pages/auth/signin-parts'
+import { SnapRow } from '@/pages/auth/snap-choice'
 import type { StepProps } from '@/flows/types'
 import { tr } from '@/lib/i18n'
 import { Captcha, StepBody } from './shared'
@@ -22,6 +25,8 @@ export function recoverWays(): { rung: Rung; label: string; hint: string; icon: 
 
 export function RecoverChooseStep({ ctx, report, status, captcha, direction }: StepProps) {
   const proven = ctx.data.recovery?.proven ?? []
+  // Picking goes on at once: the row stays snapped while the call runs, and lets go when it is refused.
+  const [picked, setPicked] = useState<Rung | null>(null)
   return (
     <StepBody direction={direction}>
       <BackButton onClick={() => report({ type: 'back' })} />
@@ -32,22 +37,16 @@ export function RecoverChooseStep({ ctx, report, status, captcha, direction }: S
       </StepHeader>
       <div className="flex flex-col gap-3">
         {recoverWays().filter((w) => !proven.includes(w.rung)).map(({ rung, label, hint, icon: Icon }) => (
-          <button
+          <SnapRow
             key={rung}
-            type="button"
-            data-lx-part="button"
-            data-lx-variant="secondary"
+            icon={<Icon size={20} />}
+            label={label}
+            hint={hint}
+            picked={status.pending && picked === rung}
             data-lx-state={status.pending ? 'disabled' : undefined}
             disabled={status.pending}
-            onClick={() => report({ type: 'submit', value: { value: rung } })}
-            className="flex w-full cursor-pointer items-start gap-3 rounded-2xl bg-[var(--lx-bg-subtle)] p-4 text-left outline-none hover:bg-[var(--lx-hover)] disabled:opacity-50"
-          >
-            <Icon size={20} className="mt-0.5 shrink-0 text-[var(--lx-accent-fg)]" aria-hidden="true" />
-            <span>
-              <span className="block text-body font-medium leading-5 text-[var(--lx-fg)]">{label}</span>
-              <span className="mt-0.5 block text-label leading-5 text-[var(--lx-fg-muted)]">{hint}</span>
-            </span>
-          </button>
+            onClick={() => { setPicked(rung); report({ type: 'submit', value: { value: rung } }) }}
+          />
         ))}
       </div>
       {captcha.config && <div className="mt-4"><Captcha captcha={captcha} /></div>}
