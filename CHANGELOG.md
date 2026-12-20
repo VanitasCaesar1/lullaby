@@ -180,6 +180,7 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The console's quick search (⌘K) opens as the search field grown into the results card, with the pages settling in one after another and closing in 70% of the time (no movement with reduced motion). Empty, it lists the last five pages opened from it, kept in this browser only (`lullaby.quick-search.recent`, page paths only), with a Clear button.
 - The hosted page that waits for an emailed sign-in link shows a tile in the accent's soft colour that drops in on a
   spring, with an envelope of five pieces that pop in one after another; "Email me a sign-in link" rolls its label to
   "Sending link…" while it works. Reduced motion and `data-motion="off"` fade the tile in without movement.
