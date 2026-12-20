@@ -1584,8 +1584,9 @@ code.inline {
 /* ── Footer: on the cloud sea ─────────────────────────────────────────────── */
 
 .footer {
-  padding-block: 64px 40px;
-  background: var(--sky);
+  padding-block: 64px 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--sky) 0%, var(--ink) 100%);
   font-size: 15px;
   color: var(--muted);
 }
@@ -1656,6 +1657,51 @@ code.inline {
 .footBase p {
   margin: 0;
 }
+.footBase a {
+  color: inherit;
+  text-underline-offset: 3px;
+  transition: color var(--dur-press) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .footBase a:hover {
+    color: var(--cream);
+  }
+}
+/* The giant name: cream on ink in the title face, sized to span the column, with the descender of the y cut by the
+   bottom edge. Each letter rises once when it is first seen; without script the letters just sit there. */
+.footWord {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 -0.1em;
+  padding: clamp(32px, 6vw, 72px) 16px 0;
+  color: var(--cream);
+  font-family: var(--font-display);
+  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 0;
+  font-size: clamp(88px, 27vw, 400px);
+  font-weight: 440;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+}
+.footWord span {
+  display: inline-block;
+  transition:
+    transform 1100ms var(--ease-out) calc(var(--i) * 70ms),
+    opacity 700ms var(--ease-out) calc(var(--i) * 70ms);
+}
+.footWord[data-rise='wait'] span {
+  transition: none;
+  opacity: 0;
+  transform: translateY(40%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .footWord[data-rise='wait'] span {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Reserves its line before the moon sentence is set after mount, so nothing moves. */
 .footMoon {
   min-height: 1.5em;

@@ -180,6 +180,8 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The website's footer ends in a giant "Lullaby" in the title face, cream on ink, whose letters rise into place once
+  when it scrolls into view (not with reduced motion). The licence in the footer now links to the `LICENSE` file.
 - The console and the account center choose several scopes or roles with press chips (toggle buttons that press into
   the surface) instead of flat pills: role and key scopes, an organization's role permissions, an app's developer
   scopes, a member's roles. Same buttons, same `aria-pressed`, same data; reduced motion keeps them still.
