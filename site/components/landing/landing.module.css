@@ -326,7 +326,7 @@ code.inline {
   align-items: center;
   gap: 2px;
 }
-.navLinks a:not(.navCta) {
+.navLinks a:not(.navCta, .docsButton, :where(.mega, .sheet) a) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -343,7 +343,7 @@ code.inline {
     background-color var(--dur-press) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
-  .navLinks a:not(.navCta):hover {
+  .navLinks a:not(.navCta, .docsButton, :where(.mega, .sheet) a):hover {
     color: var(--cream);
     background: rgb(182 196 253 / 0.08);
   }
@@ -360,12 +360,9 @@ code.inline {
 .navGithubText {
   display: none;
 }
-/* Under 640 with no pill, the icon is the last thing in the row: pull its centred glyph onto the column edge. */
+/* Under 640 the Docs menu, GitHub and the Roadmap fold into the sheet behind the menu button. */
 @media (max-width: 639px) {
-  .nav:not([data-ground]) .navLinks a.navGithub {
-    margin-right: -12px;
-  }
-  .nav[data-ground] .navLinks a.docs {
+  .navLinks a.navGithub {
     display: none;
   }
 }
@@ -454,6 +451,355 @@ code.inline {
 @media (max-width: 639px) {
   .quickText {
     display: none !important;
+  }
+}
+
+/* ── Docs mega menu, search and the mobile sheet (nav-menu.tsx) ────────────────────────────────────── */
+
+/* The shared look of the nav's buttons: a text link's size and colour, a pill on hover and when open. */
+.docsButton,
+.searchButton,
+.menuButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lede);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    color var(--dur-press) var(--ease-out),
+    background-color var(--dur-press) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .docsButton:hover,
+  .searchButton:hover,
+  .menuButton:hover {
+    color: var(--cream);
+    background: rgb(182 196 253 / 0.08);
+  }
+}
+.docsButton[aria-expanded='true'] {
+  color: var(--cream);
+  background: rgb(182 196 253 / 0.08);
+}
+.docsButton svg,
+.searchButton svg,
+.menuButton svg {
+  width: 19px;
+  height: 19px;
+}
+.docsButton .caret {
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+  transition: rotate var(--dur-base) var(--ease-out);
+}
+.docsButton[aria-expanded='true'] .caret {
+  rotate: 180deg;
+}
+
+/* Docs: the button sits in the row; the panel hangs from the bar, as wide as the column. */
+.docsMenu {
+  display: none;
+}
+@media (min-width: 640px) {
+  .docsMenu {
+    display: block;
+  }
+}
+.mega {
+  position: absolute;
+  top: calc(var(--nav-h) + 6px);
+  left: 50%;
+  z-index: 2;
+  width: min(1080px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100dvh - var(--nav-h) - 24px);
+  overflow-y: auto;
+  padding: 28px 32px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: var(--nav-ground);
+  opacity: 0;
+  visibility: hidden;
+  translate: -50% -6px;
+  transition:
+    opacity var(--dur-exit) var(--ease-out),
+    translate var(--dur-exit) var(--ease-out),
+    visibility 0s linear var(--dur-exit);
+}
+.mega[data-open] {
+  opacity: 1;
+  visibility: visible;
+  translate: -50% 0;
+  transition-duration: var(--dur-base), var(--dur-base), 0s;
+  transition-delay: 0s;
+}
+.megaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 28px 32px;
+}
+.megaGroup {
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.megaTitle {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+.megaGroup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.megaGroup a {
+  display: block;
+  padding: 5px 0;
+  color: var(--lede);
+  font-size: 14.5px;
+  line-height: 1.35;
+  text-decoration: none;
+  transition: color var(--dur-press) var(--ease-out);
+}
+.megaTitle a {
+  display: inline;
+  padding: 0;
+  color: var(--cream);
+  font-size: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .megaGroup a:hover {
+    color: var(--gold);
+  }
+}
+.megaAll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 16px 0 20px;
+  border-top: 1px solid var(--line);
+  color: var(--cream);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .megaAll:hover {
+    color: var(--gold);
+  }
+}
+
+/* Search: an icon, with its words and the key hint once the row has room. */
+.searchButton {
+  min-width: 44px;
+  justify-content: center;
+  padding: 0 12px;
+}
+.searchText,
+.searchKey {
+  display: none;
+}
+.searchKey {
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--lede);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+@media (min-width: 960px) {
+  .searchButton {
+    padding: 0 12px 0 14px;
+  }
+  .searchText {
+    display: inline;
+  }
+  .searchKey {
+    display: inline-block;
+  }
+}
+
+/* Under 640: the menu button and its sheet. */
+.menuButton {
+  min-width: 44px;
+  justify-content: center;
+  padding: 0 12px;
+}
+@media (min-width: 640px) {
+  .menuButton {
+    display: none;
+  }
+}
+/* The row's last glyph sits on the column edge, as the wordmark does on the left. */
+@media (max-width: 639px) {
+  .navLinks > .menuButton {
+    margin-right: -12px;
+  }
+}
+.sheet {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(400px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line-strong);
+  background: var(--nav-ground);
+  color: var(--text);
+  overscroll-behavior: contain;
+  opacity: 0;
+  translate: 24px 0;
+  transition:
+    opacity var(--dur-exit) var(--ease-out),
+    translate var(--dur-exit) var(--ease-out),
+    overlay var(--dur-exit) allow-discrete,
+    display var(--dur-exit) allow-discrete;
+}
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  translate: 0 0;
+  transition-duration: var(--dur-base);
+}
+@starting-style {
+  .sheet[open] {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+.sheet::backdrop {
+  background: color-mix(in srgb, var(--nav-ground) 60%, transparent);
+  opacity: 0;
+  transition:
+    opacity var(--dur-exit) var(--ease-out),
+    overlay var(--dur-exit) allow-discrete,
+    display var(--dur-exit) allow-discrete;
+}
+.sheet[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--dur-base);
+}
+@starting-style {
+  .sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+.sheetHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--nav-h);
+  padding: 0 calc(var(--gutter) - 12px) 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.sheetTitle {
+  font-family: var(--font-display);
+  font-size: 22px;
+  color: var(--cream);
+}
+.sheetNav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px var(--gutter) 32px;
+}
+.sheetCta {
+  width: 100%;
+  margin-bottom: 12px;
+}
+.sheetGroup {
+  border-bottom: 1px solid var(--line);
+}
+.sheetGroup summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  color: var(--cream);
+  font-family: var(--font-display);
+  font-size: 19px;
+  list-style: none;
+  cursor: pointer;
+}
+.sheetGroup summary::-webkit-details-marker {
+  display: none;
+}
+.sheetGroup summary .caret {
+  width: 16px;
+  height: 16px;
+  transition: rotate var(--dur-base) var(--ease-out);
+}
+.sheetGroup[open] summary .caret {
+  rotate: 180deg;
+}
+.sheetGroup ul,
+.sheetLinks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sheetGroup ul {
+  padding-bottom: 12px;
+}
+.sheet a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--lede);
+  font-size: 16px;
+  text-decoration: none;
+}
+.sheetGroup .sheetMore {
+  color: var(--gold-deep);
+}
+.sheetLinks {
+  margin-top: 16px;
+}
+.sheetLinks a {
+  color: var(--cream);
+  font-weight: 500;
+}
+.sheetLinks svg {
+  width: 19px;
+  height: 19px;
+}
+.sheet a.btn {
+  justify-content: center;
+  min-height: 48px;
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mega,
+  .sheet {
+    translate: none;
+  }
+  .mega {
+    translate: -50% 0;
+  }
+  .docsButton .caret,
+  .sheetGroup summary .caret {
+    transition: none;
   }
 }
 

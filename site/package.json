@@ -10,6 +10,7 @@
     "postinstall": "fumadocs-mdx",
     "dev": "fumadocs-mdx && next dev",
     "build": "fumadocs-mdx && next build",
+    "test": "node --test lib/*.test.ts",
     "typecheck": "fumadocs-mdx && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
