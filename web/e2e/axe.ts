@@ -17,8 +17,30 @@ function isKnown(violation: string): boolean {
   return known.some((k) => k === violation || k.endsWith(` ${violation}`))
 }
 
+/**
+ * Waits for every finite animation on the page to finish (at most 3 seconds). A hosted page that has just loaded plays
+ * its arrival: the rows fade in, and axe measures half-faded text as low contrast. Endless animations (the halo's
+ * turn, spinners) are not waited for. The screenshot harness waits the same way (`settled` in scripts/shots.mjs).
+ */
+async function animationsSettled(page: Page): Promise<void> {
+  await page
+    .evaluate(() =>
+      Promise.race([
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => undefined)),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]),
+    )
+    .catch(() => undefined)
+}
+
 /** Fails the test with the rule and target of each serious or critical violation that is not known. */
 export async function expectNoAxeViolations(page: Page, step: string): Promise<void> {
+  await animationsSettled(page)
   const found = (await axeViolations(page)).filter((v) => !isKnown(v))
   expect(found, `axe (WCAG 2.2 A and AA, serious or critical) on ${step}`).toEqual([])
 }
