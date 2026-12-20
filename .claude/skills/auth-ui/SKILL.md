@@ -143,7 +143,9 @@ Every page Lullaby serves has two owners. Full page: [Overview](../../../site/co
 
 - Elevation has four roles: `flat`, `raised`, `popover` and `dialog`. Use the role's shadow utility
   (`shadow-raised`, `shadow-popover`, `shadow-dialog`), never a raw `shadow-[…]`.
-- Shadows belong to overlays (menus, selects, dialogs, sheets) and to the hosted card. A card in the console or the
+- Shadows belong to overlays (menus, selects, dialogs, sheets) and to the hosted card, with one exception: a
+  `PressChip` stands on a hard lip drawn from tokens (`--lx-border-strong`, or `--lx-solid` mixed toward black when
+  chosen), because the lip is what the chip presses into. A card in the console or the
   account center is a hairline, and rows inside a section are separated by rules, not lifted.
 - In night, height is a lighter surface, not a heavier shadow.
 - Motion uses the tokens: `--lx-duration-fast` (120ms), `--lx-duration-base` (200ms), `--lx-duration-slow` (320ms),
@@ -153,8 +155,8 @@ Every page Lullaby serves has two owners. Full page: [Overview](../../../site/co
 - No motion nobody caused, with one exception: the halo's dots on the hosted card turn once every 90 seconds. Nothing
   else loops except a skeleton's pulse and a spinner.
 - Overlays animate from Base UI's `data-starting-style` and `data-ending-style`. Anything that needs an exit
-  animation inside a component (a rolling label, an icon that swaps) uses `motion` (`motion/react`); everything else
-  is CSS. No `tw-animate-css`.
+  animation inside a component (a rolling label, an icon that swaps) uses `motion` (`motion/react`); the
+  springs of a `PressChip`'s press and settle; everything else is CSS. No `tw-animate-css`.
 - `prefers-reduced-motion` turns movement off. An operator may switch the hosted pages' motion off, never speed it up.
 
 ## Components
@@ -167,7 +169,8 @@ Every page Lullaby serves has two owners. Full page: [Overview](../../../site/co
 - Titles are Fraunces only through the type steps: `CardHeader`, `EmptyState`, `DialogTitle`, `SheetTitle` and the
   wordmark (`Logo`, the hosted wordmark) set `font-display`; nothing else does ([Type](../../../site/content/docs/design/type.mdx)).
 - Use the one component for the job: `Card` and `Tray` for surfaces, `EmptyState` for nothing-here-yet,
-  `SegmentedControl` to choose one of a few, `ErrorMessage` for errors, `ConfirmDialog` (or `useConfirm`) to confirm,
+  `SegmentedControl` to choose one of a few, `PressChip` to choose several from a known list, `ErrorMessage` for
+  errors, `ConfirmDialog` (or `useConfirm`) to confirm,
   the `Skeleton` presets to load a region, `Button loading` for an action in progress, `SoftField` for a labelled field.
 - `Tabs` is for real tab panels only; a choice between a few views or filters is a `SegmentedControl`.
 - A page title is `SoftPageHeader`; a hosted card's heading is `CardHeader`.

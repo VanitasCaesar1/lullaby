@@ -180,6 +180,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The console and the account center choose several scopes or roles with press chips (toggle buttons that press into
+  the surface) instead of flat pills: role and key scopes, an organization's role permissions, an app's developer
+  scopes, a member's roles. Same buttons, same `aria-pressed`, same data; reduced motion keeps them still.
 - The console's group dialog picks people from a searchable, paged list instead of asking for a user ID. Chosen faces
   fly into a stack, and each person is still added with the same request as before.
 - The console's quick search (⌘K) opens as the search field grown into the results card, with the pages settling in one after another and closing in 70% of the time (no movement with reduced motion). Empty, it lists the last five pages opened from it, kept in this browser only (`lullaby.quick-search.recent`, page paths only), with a Clear button.

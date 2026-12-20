@@ -4,7 +4,7 @@ import { Plus, SquareTerminal } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/shadcn/dialog'
 import { Input } from '@/components/shadcn/input'
-import { Toggle } from '@/components/shadcn/toggle'
+import { PressChip, PressChipGroup } from '@/components/soft/PressChip'
 import {
   EmptyState, Notice, RowActions, SoftList, SoftListRow, SoftPage, SoftPageHeader, SoftSection, TintTag,
 } from '@/components/soft/soft-kit'
@@ -166,19 +166,19 @@ export default function ManagementKeys() {
             </Field>
             <Field label="Scopes" hint="What the key may do. Each scope opens one area of the console's API.">
               <div className="flex flex-col gap-2" role="group" aria-label="Scopes">
-                <div className="flex flex-wrap gap-2">
+                <PressChipGroup>
                   {data.scopes.map((s) => (
-                    <Toggle
+                    <PressChip
                       key={s.scope}
+                      mono
                       pressed={form.scopes.includes(s.scope)}
                       onPressedChange={() => setForm({ ...form, scopes: toggleScope(data.scopes, form.scopes, s.scope) })}
                       title={s.description}
-                      className="h-9 rounded-full bg-[var(--lx-bg-subtle)] px-4 font-mono text-label font-semibold text-[var(--lx-fg-muted)] hover:bg-[var(--lx-hover)] aria-pressed:bg-[var(--lx-solid)] aria-pressed:text-primary-foreground aria-pressed:hover:bg-[var(--lx-solid)]"
                     >
                       {s.scope}
-                    </Toggle>
+                    </PressChip>
                   ))}
-                </div>
+                </PressChipGroup>
                 <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-label leading-5 text-[var(--lx-fg-muted)]">
                   {data.scopes.filter((s) => form.scopes.includes(s.scope)).map((s) => (
                     <li key={s.scope}><span className="font-mono">{s.scope}</span>: {s.description}</li>

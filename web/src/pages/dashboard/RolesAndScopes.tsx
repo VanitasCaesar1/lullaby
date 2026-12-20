@@ -3,7 +3,7 @@ import { ErrorMessage } from '@/components/feedback/ErrorMessage'
 import { Plus, ShieldAlert, Tag, UserCog, Users } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
-import { Toggle } from '@/components/shadcn/toggle'
+import { PressChip, PressChipGroup } from '@/components/soft/PressChip'
 import { Notice, RowActions, SoftList, SoftListRow, SoftPage, SoftPageHeader, SoftSection, TintTag } from '@/components/soft/soft-kit'
 import { ConfirmDialog, Field, FormDialog, ListSkeleton, type MintProof } from '@/components/dashboard/shared'
 import {
@@ -54,20 +54,20 @@ function ScopeTags({ scopes }: { scopes: string[] }) {
 function ScopePicker({ scopes, value, onChange }: { scopes: OrgScope[]; value: string[]; onChange: (next: string[]) => void }) {
   const toggle = (s: string) => onChange(value.includes(s) ? value.filter((v) => v !== s) : [...value, s])
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Scopes">
+    <PressChipGroup label="Scopes">
       {scopes.map((s) => (
-        <Toggle
+        <PressChip
           key={s.name}
+          mono
           pressed={value.includes(s.name)}
           onPressedChange={() => toggle(s.name)}
           title={s.description || undefined}
-          className="h-9 rounded-full bg-[var(--lx-bg-subtle)] px-4 font-mono text-label font-semibold text-[var(--lx-fg-muted)] hover:bg-[var(--lx-hover)] aria-pressed:bg-[var(--lx-solid)] aria-pressed:text-primary-foreground aria-pressed:hover:bg-[var(--lx-solid)]"
         >
           {isAdministrative(s.name) && <ShieldAlert aria-label="Manages the organization" />}
           {s.name}
-        </Toggle>
+        </PressChip>
       ))}
-    </div>
+    </PressChipGroup>
   )
 }
 

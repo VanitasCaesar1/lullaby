@@ -1,5 +1,5 @@
 import { describeError } from '@/lib/errors'
-import { Toggle } from '@/components/shadcn/toggle'
+import { PressChip, PressChipGroup } from '@/components/soft/PressChip'
 import { Copy } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { RoleText } from '@/components/dashboard/shared'
@@ -53,7 +53,7 @@ export function RoleList({ roles, custom = [] }: { roles: string[]; custom?: { i
   )
 }
 
-/** Toggle pills over the roles an organization can assign (several can be on). Custom roles, when given, are listed after the template roles and keyed by id. */
+/** Press chips over the roles an organization can assign (several can be on). Custom roles, when given, are listed after the template roles and keyed by id. */
 export function RolePicker({
   roles, value, onChange, disabled, customRoles = [], customValue = [], onCustomChange,
 }: {
@@ -69,20 +69,19 @@ export function RolePicker({
     onChange(value.includes(name) ? value.filter((v) => v !== name) : [...value, name])
   const toggleCustom = (id: string) =>
     onCustomChange?.(customValue.includes(id) ? customValue.filter((v) => v !== id) : [...customValue, id])
-  const pill = 'h-9 rounded-full bg-[var(--lx-bg-subtle)] px-4 text-body-sm font-semibold text-[var(--lx-fg-muted)] hover:bg-[var(--lx-hover)] aria-pressed:bg-[var(--lx-solid)] aria-pressed:text-primary-foreground aria-pressed:hover:bg-[var(--lx-solid)]'
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Roles">
+    <PressChipGroup label="Roles">
       {roles.map((r) => (
-        <Toggle key={r.name} pressed={value.includes(r.name)} disabled={disabled} onPressedChange={() => toggle(r.name)} className={pill}>
+        <PressChip key={r.name} pressed={value.includes(r.name)} disabled={disabled} onPressedChange={() => toggle(r.name)}>
           {r.display_name || r.name}
-        </Toggle>
+        </PressChip>
       ))}
       {onCustomChange && customRoles.map((r) => (
-        <Toggle key={r.id} pressed={customValue.includes(r.id)} disabled={disabled} onPressedChange={() => toggleCustom(r.id)} className={pill} title="Custom role">
+        <PressChip key={r.id} pressed={customValue.includes(r.id)} disabled={disabled} onPressedChange={() => toggleCustom(r.id)} title="Custom role">
           {r.display_name}
-        </Toggle>
+        </PressChip>
       ))}
-    </div>
+    </PressChipGroup>
   )
 }
 
