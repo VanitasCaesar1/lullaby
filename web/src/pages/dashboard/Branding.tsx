@@ -13,6 +13,7 @@ import {
 import {
   ChoiceSelect, ConfirmDialog, Field, ListSkeleton, SelectField,
 } from '@/components/dashboard/shared'
+import { DropThumb, DropZone, useFileDropGuard } from '@/components/dashboard/DropZone'
 import { BrandPreview, type PreviewWidth } from '@/components/dashboard/BrandPreview'
 import {
   AdminApiError, adminErrorText, getAppBranding, getBranding, previewAppBranding, previewBranding, resetAppBranding,
@@ -79,13 +80,26 @@ function AssetField({ label, value, placeholder, error, hint, accept, dark, onCh
   const file = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
-  const image = accept.startsWith('image') ? safeUrl(safeImageUrl(value)) : null
+  // The picture just dropped or chosen, shown while it uploads and until the field's value moves on.
+  const [preview, setPreview] = useState<{ src: string; url: string | null; n: number } | null>(null)
+  const isImage = accept.startsWith('image')
+  const image = isImage ? safeUrl(safeImageUrl(value)) : null
+  const shown = preview && (preview.url === null || preview.url === value) ? preview.src : image
+  useEffect(() => {
+    const src = preview?.src
+    return () => { if (src) URL.revokeObjectURL(src) }
+  }, [preview?.src])
   const upload = async (f: File) => {
     setBusy(true); setUploadError(null)
+    let src: string | null = null
+    try { src = isImage ? URL.createObjectURL(f) : null } catch { /* no preview; the upload goes on */ }
+    if (src) setPreview((p) => ({ src: src!, url: null, n: (p?.n ?? 0) + 1 }))
     try {
       const asset = await uploadBrandAsset(f)
+      setPreview((p) => (p ? { ...p, url: asset.url } : p))
       onChange(asset.url)
     } catch (err) {
+      setPreview(null)
       setUploadError(adminErrorText(err))
     } finally {
       setBusy(false)
@@ -94,10 +108,21 @@ function AssetField({ label, value, placeholder, error, hint, accept, dark, onCh
   }
   return (
     <Field label={label} error={uploadError ?? error} hint={hint}>
-      <div className="flex items-center gap-2">
-        <span className={`${dark ? 'dark ' : ''}grid size-11 shrink-0 place-items-center overflow-hidden rounded-3 bg-[var(--lx-bg-subtle)] [corner-shape:squircle]`}>
-          {image ? <img src={image} alt="" className="max-h-9 max-w-9 object-contain" referrerPolicy="no-referrer" /> : <ImageUp aria-hidden className="size-5 text-[var(--lx-fg-muted)]" />}
-        </span>
+      <DropZone
+        accept={accept}
+        label={label.toLowerCase()}
+        disabled={busy}
+        onFile={(f) => void upload(f)}
+        onReject={() => setUploadError(isImage ? 'Drop an image file.' : 'Drop a WOFF2 or WOFF font file.')}
+        className="flex items-center gap-2"
+      >
+        <DropThumb
+          src={shown}
+          fresh={preview?.n ?? 0}
+          className={`${dark ? 'dark ' : ''}grid size-11 shrink-0 place-items-center overflow-hidden rounded-3 bg-[var(--lx-bg-subtle)] [corner-shape:squircle]`}
+        >
+          <ImageUp aria-hidden className="size-5 text-[var(--lx-fg-muted)]" />
+        </DropThumb>
         <Input
           className="min-w-0 flex-1"
           value={value}
@@ -115,7 +140,7 @@ function AssetField({ label, value, placeholder, error, hint, accept, dark, onCh
             <Trash2 aria-hidden />
           </Button>
         ) : null}
-      </div>
+      </DropZone>
     </Field>
   )
 }
@@ -222,6 +247,7 @@ function Group({ title, children, footnote }: { title: string; children: ReactNo
  * server and within ten seconds on the others. The rules are in `lib/brandEditor.ts`.
  */
 export default function Branding() {
+  useFileDropGuard()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const appId = params.get('app') ?? ''

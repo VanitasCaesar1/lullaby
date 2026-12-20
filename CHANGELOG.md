@@ -379,6 +379,10 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Added
 
+- The console's Branding uploads (logo, logo on dark, icon, background image, font) take a dropped file. A file carried
+  over a row pulls it a few pixels toward the pointer; dropping it settles the row, and an image previews at once, its
+  grains coming up in about a third of a second. A dropped file the button would not offer is refused with a message. The
+  button, the size and type checks and the upload call are unchanged. Reduced motion shows only the outline.
 - Docs: [Cryptography](site/content/docs/reference/cryptography.mdx), the cryptographic inventory: every key and
   secret Lullaby holds (algorithm, what it protects, where it lives, rotation and destruction), the values it keeps only
   as hashes, the algorithms it accepts from others, transport, libraries and known weak points (ASVS 11.1.2).

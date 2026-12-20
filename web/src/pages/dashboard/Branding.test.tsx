@@ -223,4 +223,55 @@ describe('Branding', () => {
     await waitFor(() => expect(api.uploadBrandAsset).toHaveBeenCalledWith(file))
     await waitFor(() => expect(within(preview()).getAllByRole('img', { name: 'Lullaby' }).some((img) => img.getAttribute('src') === url)).toBe(true))
   })
+
+  describe('drop zone', () => {
+    const zoneOf = () => screen.getByRole('button', { name: 'Upload logo' }).parentElement!
+    const carry = (file: File) => ({ dataTransfer: { types: ['Files'], files: [file], dropEffect: 'none' } })
+
+    it('pulls the row in while a file is over it and lets go when it leaves', async () => {
+      api.getBranding.mockResolvedValue(view())
+      renderAt()
+      await screen.findByText('Product name and logo')
+      const zone = zoneOf()
+      const file = new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' })
+      expect(zone.hasAttribute('data-over')).toBe(false)
+      fireEvent.dragEnter(zone, carry(file))
+      expect(zone.hasAttribute('data-over')).toBe(true)
+      expect(screen.getAllByText('Drop to upload logo').length).toBeGreaterThan(0)
+      fireEvent.dragLeave(zone, carry(file))
+      expect(zone.hasAttribute('data-over')).toBe(false)
+    })
+
+    it('ignores a drag that carries no files', async () => {
+      api.getBranding.mockResolvedValue(view())
+      renderAt()
+      await screen.findByText('Product name and logo')
+      fireEvent.dragEnter(zoneOf(), { dataTransfer: { types: ['text/plain'], files: [] } })
+      expect(zoneOf().hasAttribute('data-over')).toBe(false)
+    })
+
+    it('uploads a dropped image through the same call as the button', async () => {
+      api.getBranding.mockResolvedValue(view())
+      const url = `/branding/assets/${'b'.repeat(64)}.png`
+      api.uploadBrandAsset.mockResolvedValue({ id: 'b'.repeat(64), url, content_type: 'image/png', byte_size: 4, created_at: '', in_use: false })
+      renderAt()
+      await screen.findByText('Product name and logo')
+      const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'logo.png', { type: 'image/png' })
+      fireEvent.dragEnter(zoneOf(), carry(file))
+      fireEvent.drop(zoneOf(), carry(file))
+      await waitFor(() => expect(api.uploadBrandAsset).toHaveBeenCalledWith(file))
+      expect(zoneOf().hasAttribute('data-over')).toBe(false)
+      await waitFor(() => expect(within(preview()).getAllByRole('img', { name: 'Lullaby' }).some((img) => img.getAttribute('src') === url)).toBe(true))
+    })
+
+    it('refuses a dropped file the input would not accept, without calling the server', async () => {
+      api.getBranding.mockResolvedValue(view())
+      renderAt()
+      await screen.findByText('Product name and logo')
+      const file = new File(['x'], 'notes.txt', { type: 'text/plain' })
+      fireEvent.drop(zoneOf(), carry(file))
+      expect(await screen.findByText('Drop an image file.')).toBeTruthy()
+      expect(api.uploadBrandAsset).not.toHaveBeenCalled()
+    })
+  })
 })
