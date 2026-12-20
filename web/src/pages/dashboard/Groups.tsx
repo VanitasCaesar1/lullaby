@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { ErrorMessage } from '@/components/feedback/ErrorMessage'
-import { groupApi, type Group, type GroupMember } from '@/lib/api'
+import { adminApi, groupApi, type Group, type GroupMember } from '@/lib/api'
 import { Button } from '@/components/shadcn/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/shadcn/dialog'
 import { Input } from '@/components/shadcn/input'
@@ -10,8 +10,20 @@ import { fmt } from '@/lib/utils'
 import { Link } from 'react-router'
 import { ConfirmDialog, Field, FormDialog, ListSkeleton, linkClass } from '@/components/dashboard/shared'
 import { Plus, UserPlus } from 'lucide-react'
+import { PeoplePicker, type Person } from '@/components/dashboard/PeoplePicker'
+import { useAuth } from '@/lib/auth'
+import { can } from '@/lib/consoleRoles'
+import { useConsoleCapabilities } from '@/lib/useConsoleCapabilities'
 
 export default function Groups() {
+  const [{ user: me }] = useAuth()
+  const capabilities = useConsoleCapabilities()
+  // Listing people is a Support capability. While the matrix is unknown the server decides, as it does for every call.
+  const mayListPeople = !capabilities || can(me?.role, 'users.read', capabilities)
+  // The group whose dialog is open now, so a slow add for a group that was closed does not touch the next one.
+  const openId = useRef<string | null>(null)
+  // Bumped on every open and close, so work begun for one opening never lands in a later one of the same group.
+  const opening = useRef(0)
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
@@ -19,7 +31,8 @@ export default function Groups() {
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null)
   const [members, setMembers] = useState<GroupMember[]>([])
   const [loadingMembers, setLoadingMembers] = useState(false)
-  const [addUserId, setAddUserId] = useState('')
+  const [chosen, setChosen] = useState<Person[]>([])
+  const [adding, setAdding] = useState(false)
   const [groups, setGroups] = useState<Group[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -60,21 +73,46 @@ export default function Groups() {
   }
 
   const openGroup = async (group: Group) => {
-    setSelectedGroup(group)
+    openId.current = group.id
+    opening.current += 1
+    setSelectedGroup(group); setChosen([]); setMembers([])
     setLoadingMembers(true); setMemberError('')
-    try { setMembers(await groupApi.members(group.id)) }
-    catch (err: any) { setMembers([]); setMemberError(err?.message || "Couldn't load members.") }
-    finally { setLoadingMembers(false) }
+    try {
+      const list = await groupApi.members(group.id)
+      if (openId.current === group.id) setMembers(list)
+    }
+    catch (err: any) { if (openId.current === group.id) { setMembers([]); setMemberError(err?.message || "Couldn't load members.") } }
+    finally { if (openId.current === group.id) setLoadingMembers(false) }
   }
 
-  const addMember = async () => {
-    if (!selectedGroup || !addUserId.trim()) return
-    setMemberError('')
-    try {
-      await groupApi.addMember(selectedGroup.id, addUserId.trim())
-      setAddUserId('')
-      setMembers(await groupApi.members(selectedGroup.id))
-    } catch (err: any) { setMemberError(err?.message || "Couldn't add the member.") }
+  const loadPeople = useCallback(async (q: string, offset: number, limit: number) => {
+    const r = await adminApi.users({ q: q || undefined, offset, limit })
+    return {
+      total: r.total,
+      people: r.users.map((u): Person => ({ id: u.id, name: u.name || u.email, detail: u.name ? u.email : u.phone})),
+    }
+  }, [])
+
+  // One request per person, in the order chosen. Whoever could not be added stays chosen, with the reason.
+  const addMembers = async () => {
+    if (!selectedGroup || chosen.length === 0) return
+    setAdding(true); setMemberError('')
+    const groupId = selectedGroup.id
+    const mine = opening.current
+    const failed: Person[] = []
+    let reason = ''
+    for (const person of chosen) {
+      try { await groupApi.addMember(selectedGroup.id, person.id) }
+      catch (err: any) { failed.push(person); reason = err?.message || `Couldn't add ${person.name}.` }
+    }
+    let list: GroupMember[] | null = null
+    try { list = await groupApi.members(groupId) } catch { /* the list keeps what it had */ }
+    // The dialog may have closed, or another group opened, while this ran: then none of this is for what is on screen.
+    if (openId.current !== groupId || opening.current !== mine) return
+    setChosen(failed)
+    if (failed.length) setMemberError(failed.length === 1 ? reason : `Couldn't add ${failed.length} people: ${reason}`)
+    if (list) setMembers(list)
+    setAdding(false)
   }
 
   const removeMember = async (userId: string) => {
@@ -90,7 +128,7 @@ export default function Groups() {
     <SoftPage className="soft-skin">
       <SoftPageHeader
         title="Groups"
-        subtitle="Groups you belong to or created. Add people by user ID."
+        subtitle="Groups you belong to or created. Search for people to add."
         actions={<Button onClick={() => { setCreateError(''); setShowCreate(true) }}><Plus /> New Group</Button>}
       />
 
@@ -138,20 +176,32 @@ export default function Groups() {
         <Field label="Description"><Input placeholder="Optional description" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
       </FormDialog>
 
-      <Dialog open={!!selectedGroup} onOpenChange={(o) => { if (!o) setSelectedGroup(null) }}>
+      <Dialog open={!!selectedGroup} onOpenChange={(o) => { if (!o) { openId.current = null; opening.current += 1; setSelectedGroup(null); setAdding(false) } }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="pr-8">{selectedGroup?.name ?? 'Group'}</DialogTitle>
           </DialogHeader>
           {selectedGroup && (
-            <div className="flex flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-4">
               {selectedGroup.description && <p className="m-0 text-body-sm leading-5 text-[var(--lx-fg-muted)]">{selectedGroup.description}</p>}
-              <div className="flex items-end gap-2">
-                <Field label="User ID to add" className="flex-1">
-                  <Input aria-label="User ID to add" placeholder="User ID" value={addUserId} onChange={(e) => setAddUserId(e.target.value)} className="font-mono text-label" />
-                </Field>
-                <Button onClick={addMember} disabled={!addUserId.trim()}><UserPlus /> Add</Button>
+              {mayListPeople ? (<>
+              <PeoplePicker
+                label="People to add"
+                load={loadPeople}
+                chosen={chosen}
+                onChange={setChosen}
+                unavailable={new Set(members.map((m) => m.user_id))}
+                unavailableNote="In this group"
+                disabled={adding || loadingMembers}
+              />
+              <div className="flex justify-end">
+                <Button onClick={addMembers} disabled={chosen.length === 0 || adding} loading={adding}>
+                  <UserPlus /> {chosen.length > 1 ? `Add ${chosen.length} people` : 'Add'}
+                </Button>
               </div>
+              </>) : (
+                <p className="m-0 text-body-sm text-[var(--lx-fg-muted)]">Your console role can't list people, so you can't add anyone here.</p>
+              )}
               <ErrorMessage error={memberError} />
               {loadingMembers ? (
                 <ListSkeleton rows={2} label="Loading members" />
