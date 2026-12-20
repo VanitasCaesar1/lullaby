@@ -308,6 +308,10 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Fixed
 
+- `lettre` 0.11.26, the email sender. It fixes RUSTSEC-2026-0669 (line breaks in SMTP command arguments allowed
+  SMTP command injection), RUSTSEC-2026-0668 (CR and LF in custom header names), RUSTSEC-2026-0666 (quadratic line-ending
+  conversion, a denial of service), RUSTSEC-2026-0665 (`FileTransport` path traversal; Lullaby doesn't use it) and
+  RUSTSEC-2026-0667 (MIME boundaries on wasm; not a Lullaby target).
 - The hosted pages load every font from their own origin. The build inlined the smallest font subset into the
   stylesheet as a `data:` URL, which the pages' `font-src 'self'` refused, logging an error on each load.
 - `serde_json` 1.0.157 (RUSTSEC-2026-0649: deserializing a `RawValue` from a map skipped JSON validation). Lullaby's
