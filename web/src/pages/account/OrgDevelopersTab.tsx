@@ -4,7 +4,7 @@ import { Cpu, KeyRound, Plus } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/shadcn/dialog'
 import { Input } from '@/components/shadcn/input'
-import { Toggle } from '@/components/shadcn/toggle'
+import { PressChip, PressChipGroup } from '@/components/soft/PressChip'
 import { Card, EmptyState, ListSkeleton, Notice, SoftList, SoftListRow, SoftSection, TintTag, Tray, RowActions } from '@/components/soft/soft-kit'
 import { ConfirmDialog, CopyValue, Field, FormDialog, SelectField, type MintProof } from '@/components/dashboard/shared'
 import { ApiError } from '@/lib/api'
@@ -31,19 +31,19 @@ function ScopePicker({ options, value, onChange }: { options: ScopeOption[]; val
   }
   return (
     <div className="flex flex-col gap-2" role="group" aria-label="Scopes">
-      <div className="flex flex-wrap gap-2">
+      <PressChipGroup>
         {options.map((o) => (
-          <Toggle
+          <PressChip
             key={o.name}
+            mono
             pressed={value.includes(o.name)}
             onPressedChange={() => onChange(toggleScope(value, o.name))}
             title={o.description}
-            className="h-9 rounded-full bg-[var(--lx-bg-subtle)] px-4 font-mono text-label font-semibold text-[var(--lx-fg-muted)] hover:bg-[var(--lx-hover)] aria-pressed:bg-[var(--lx-solid)] aria-pressed:text-primary-foreground aria-pressed:hover:bg-[var(--lx-solid)]"
           >
             {o.name}
-          </Toggle>
+          </PressChip>
         ))}
-      </div>
+      </PressChipGroup>
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-label leading-5 text-[var(--lx-fg-muted)]">
         {options.filter((o) => value.includes(o.name) && o.description).map((o) => <li key={o.name}><span className="font-mono">{o.name}</span>: {o.description}</li>)}
       </ul>

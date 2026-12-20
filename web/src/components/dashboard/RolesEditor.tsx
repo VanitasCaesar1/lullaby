@@ -3,7 +3,7 @@ import { Plus, ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { Textarea } from '@/components/shadcn/textarea'
-import { Toggle } from '@/components/shadcn/toggle'
+import { PressChip, PressChipGroup } from '@/components/soft/PressChip'
 import { EmptyState, Notice, RowActions, SoftList, SoftListRow, SoftSection, TintTag } from '@/components/soft/soft-kit'
 import { ConfirmDialog, Field, FormDialog, type MintProof } from '@/components/dashboard/shared'
 import { accountOrgs, type AccountOrgInvitation, type AccountOrgScopes } from '@/lib/api-helpers'
@@ -62,24 +62,24 @@ function ScopePicker({ vocabulary, held, anyScope, value, onChange }: {
       {groupScopes(vocabulary).map((g) => (
         <div key={g.id} className="flex flex-col gap-1.5">
           <p className="m-0 text-label font-semibold text-[var(--lx-fg-muted)]">{g.label}</p>
-          <div className="flex flex-wrap gap-2">
+          <PressChipGroup label={g.label}>
             {g.scopes.map((s) => {
               const allowed = anyScope || held.includes(s) || value.includes(s)
               return (
-                <Toggle
+                <PressChip
                   key={s}
+                  mono
                   pressed={value.includes(s)}
                   disabled={!allowed}
                   onPressedChange={() => toggle(s)}
                   title={allowed ? undefined : 'You don\'t hold this permission, so you can\'t put it in a role'}
-                  className="h-9 rounded-full bg-[var(--lx-bg-subtle)] px-4 font-mono text-label font-semibold text-[var(--lx-fg-muted)] hover:bg-[var(--lx-hover)] aria-pressed:bg-[var(--lx-solid)] aria-pressed:text-primary-foreground aria-pressed:hover:bg-[var(--lx-solid)]"
                 >
                   {isAdministrative(s) && <ShieldAlert aria-label="Manages the organization" />}
                   {s}
-                </Toggle>
+                </PressChip>
               )
             })}
-          </div>
+          </PressChipGroup>
         </div>
       ))}
     </div>

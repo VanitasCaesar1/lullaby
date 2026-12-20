@@ -1,0 +1,68 @@
+/*
+ * Press chips (components/soft/PressChip.tsx): a toggle that presses into the surface. The lip under the chip is a
+ * hard shadow --chip-lift deep; the component moves the chip down by the same amount it takes off the lip. A chosen
+ * chip is solid and pressed in. Tokens only, so both themes follow.
+ */
+
+.press-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lx-space-2) var(--lx-space-2);
+}
+
+.press-chip {
+  --chip-rest: 6px; /* set by PressChip.tsx from its LIP; this is only the fallback */
+  --chip-lift: var(--chip-rest);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lx-space-1);
+  min-height: var(--lx-control-sm);
+  margin: 0 0 var(--chip-rest);
+  padding-inline: var(--lx-space-4);
+  border: 0;
+  border-radius: var(--lx-radius-full);
+  background: var(--lx-surface);
+  color: var(--lx-fg-muted);
+  font-family: inherit;
+  font-size: var(--text-body-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--lx-border), 0 var(--chip-lift) 0 0 var(--lx-border-strong);
+  transition:
+    background-color var(--lx-duration-base) var(--lx-ease-out),
+    color var(--lx-duration-base) var(--lx-ease-out);
+}
+
+.press-chip--mono {
+  font-family: var(--lx-font-mono);
+  font-size: var(--text-label);
+}
+
+.press-chip[aria-pressed='true'] {
+  background: var(--lx-solid);
+  color: var(--lx-on-solid);
+  box-shadow: 0 var(--chip-lift) 0 0 color-mix(in oklab, var(--lx-solid), black 35%);
+}
+
+.press-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.press-chip svg {
+  inline-size: var(--lx-space-4);
+  block-size: var(--lx-space-4);
+  flex: none;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .press-chip {
+    transition: none;
+  }
+}

@@ -18,7 +18,8 @@ controls. Each entry gives the job, the anatomy, the states and the tokens it re
 - Titles are Fraunces only through the type steps: `CardHeader`, `EmptyState`, `DialogTitle`, `SheetTitle` and the
   wordmark (`Logo`, the hosted wordmark) set `font-display`; nothing else does ([Type](./type.mdx)).
 - Use the one component for the job: `Card` and `Tray` for surfaces, `EmptyState` for nothing-here-yet,
-  `SegmentedControl` to choose one of a few, `ErrorMessage` for errors, `ConfirmDialog` (or `useConfirm`) to confirm,
+  `SegmentedControl` to choose one of a few, `PressChip` to choose several from a known list, `ErrorMessage` for
+  errors, `ConfirmDialog` (or `useConfirm`) to confirm,
   the `Skeleton` presets to load a region, `Button loading` for an action in progress, `SoftField` for a labelled field.
 - `Tabs` is for real tab panels only; a choice between a few views or filters is a `SegmentedControl`.
 - A page title is `SoftPageHeader`; a hosted card's heading is `CardHeader`.
@@ -201,6 +202,26 @@ danger asterisk after the label.
 
 **Tokens.** Label `text-body-sm` 500 in `--lx-fg`; help `text-label` in `--lx-fg-muted`; error as `ErrorMessage`
 inline.
+
+## PressChip
+
+**Job.** Choose several from a known list: the scopes of a key, role or app, the roles of a member
+(`web/src/components/soft/PressChip.tsx`). One of a few is a `SegmentedControl`.
+
+**Anatomy.** A `PressChipGroup` (a `group` with an accessible `label`) of `PressChip` buttons, each a toggle with
+`aria-pressed`. The label is the scope or role name; scope names are set in `--lx-font-mono`. A disabled chip stays in
+the list at half strength.
+
+**States.** Rest: `--lx-surface` face with a 1px `--lx-border` edge, standing on a 6px lip in `--lx-border-strong`.
+Hover (pointer only): lifts 2px. Press: the chip travels down onto its lip, which shrinks to 1px as it goes, and
+scales to 0.975. Chosen (`aria-pressed`): stays pressed in, `--lx-solid` face, `--lx-on-solid` text, lip in
+`--lx-solid` mixed 35% toward black, so it is darker than the face in both themes.
+
+**Motion.** `motion/react` springs (`SNAP` for the press and for un-choosing, `POP` when a chip settles back up); the colour change uses
+`--lx-duration-base`. With reduced motion the chip changes state at once and does not move.
+
+**Keyboard.** Each chip is a Tab stop; Space and Enter toggle it. The one focus ring applies. Chips are 40px high
+(`--lx-control-sm`); an icon in a chip is `--lx-space-4`.
 
 ## Other soft kit parts
 
