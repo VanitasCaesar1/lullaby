@@ -33,7 +33,7 @@
     "postcss": "8.5.34",
     "shiki": "4.6.0",
     "tailwindcss": "4.3.5",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "zod": "4.6.7"
   }
 }
