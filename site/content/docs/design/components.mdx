@@ -218,6 +218,7 @@ inline.
 | `TextAction` | A text button in `--lx-fg-muted` for a section or card link; hover turns it to `--lx-fg` and moves its arrow 3px, with no background |
 | `SoftMeter`, `Sparkline` | A labelled meter; a daily series |
 | `Keycap` | A key: Instrument Sans `label`, radius step 1, a 1px `--lx-border-strong` edge |
+| `PeoplePicker` | Choosing people to add (`web/src/components/dashboard/PeoplePicker.tsx`): a search field, a page of results as a checkbox list (the picture or initials, the name, the email or phone, a 24px square-ish checkbox at radius step 1) with `Pager` under it, and the chosen faces gathered in a stack of 36px round buttons, each named "Remove \{name\}", under a polite "3 people chosen" line. Choosing a row flies its face into the stack (320ms, `--lx-duration-slow`, ease-out, a short arc); removing a chip shrinks it at 70% of the enter time and moves focus to the next chip, else the search field; a page turn slides 16px and crossfades. Under reduced motion the face does not fly and nothing slides. People already in are listed and cannot be chosen. The caller keeps its own request and confirmation |
 
 ## Shell, toasts and data parts
 
