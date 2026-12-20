@@ -6,7 +6,9 @@ import consoleList from '@/assets/screens/console-users-light@2x.png'
 import signInCode from '@/assets/screens/signin-code-phone-dark@2x.png'
 import { Wordmark } from '@/components/logo'
 import { NightSky } from '@/components/sky/night-sky'
+import { navGroups } from '@/lib/nav-groups'
 import { repoFacts } from '@/lib/repo-facts'
+import { source } from '@/lib/source'
 import { repositoryUrl, withBase } from '@/lib/site'
 import { CodeListing } from './code'
 import { FooterMoon } from './footer-moon'
@@ -15,6 +17,7 @@ import { HalftoneMoon } from './halftone-moon'
 import { ArrowIcon, GitHubIcon } from './icons'
 import styles from './landing.module.css'
 import { NavGround } from './nav-ground'
+import { DocsMenu, MobileMenu, SearchButton } from './nav-menu'
 import { NavMoon } from './nav-moon'
 
 const blob = `${repositoryUrl}/blob/main`
@@ -52,6 +55,7 @@ export function LandingPage() {
 }
 
 function SiteNav() {
+  const groups = navGroups(source.pageTree.children)
   return (
     <header className={styles.nav} id="site-nav">
       <div className={`${styles.col} ${styles.navInner}`}>
@@ -62,12 +66,11 @@ function SiteNav() {
           <NavMoon />
         </span>
         <nav aria-label="Main" className={styles.navLinks}>
-          <Link href="/docs" className={styles.docs}>
-            Docs
-          </Link>
+          <DocsMenu groups={groups} />
           <a href={`${blob}/ROADMAP.md`} className={styles.roadmap}>
             Roadmap
           </a>
+          <SearchButton />
           <a href={repositoryUrl} className={styles.navGithub} aria-label="Lullaby on GitHub">
             <GitHubIcon />
             <span className={styles.navGithubText}>GitHub</span>
@@ -81,6 +84,12 @@ function SiteNav() {
               Quick start
             </Link>
           </span>
+          <MobileMenu
+            groups={groups}
+            roadmapHref={`${blob}/ROADMAP.md`}
+            repositoryHref={repositoryUrl}
+            quickStartHref={quickStart}
+          />
         </nav>
       </div>
     </header>

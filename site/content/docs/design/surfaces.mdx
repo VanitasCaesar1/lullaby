@@ -92,5 +92,12 @@ the product's token table (`web/scripts/gen-tokens.mjs`): `:root` holds paper, a
 - The landing page's footer ends in the name set huge in the display face, cream on ink. Each letter rises into place
   once, when it first scrolls into view; with reduced motion, or without script, it is simply there.
 - The website keeps its own focus rule (the landing's is gold) and its own reduced-motion rule.
+- The landing page's top navigation has a Docs mega menu (one column per docs group, from the sidebar's order, each with
+  its first three pages), a search button that opens the docs search dialog (Cmd K or Ctrl K), and under 640px a menu
+  button that opens a sheet. Escape closes the menu or the sheet and returns focus to the button that opened it; a
+  closed panel is not in the Tab order. Both fade and slide a few pixels in 200ms and out in 140ms, and not at all with
+  reduced motion. The Docs trigger is a real link to /docs, so it works without JavaScript. A panel opened by hover
+  closes when the pointer leaves; one opened by a click stays until Escape or a click outside. The docs pages keep
+  Fumadocs' own header and sidebar.
 - `npm run check:design` in `web/` fails a site CSS file that declares an `--lx-*` variable, and when
   `lx-tokens.css` is stale.
