@@ -312,6 +312,7 @@ Lullaby's own tokens and words; no Pin UI name, mark, image, sound or font is us
 downloaded source, so the copyright line names the project.
 
 - Halo Sign In: the hosted sign-in's halo, tray and arrival (`web/src/components/auth/SignInFrame.tsx`).
+- Pixelkit Sign In: the tile on the magic-link sent step (`web/src/pages/auth/steps/MagicLinkSentStep.tsx`).
 - Egg OTP: the code field's cells and shake (`OtpField` in `web/src/pages/auth/signin-parts.tsx`).
 
 MIT License

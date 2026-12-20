@@ -6,8 +6,9 @@ import { useEffect, useState } from 'react'
 import { Fingerprint, Lock } from 'lucide-react'
 import { ErrorMessage } from '@/components/feedback/ErrorMessage'
 import { Button } from '@/components/shadcn/button'
+import { AnimatePresence } from 'motion/react'
 import { Spinner } from '@/components/shadcn/spinner'
-import { BackButton, OtherWays, OtpField, StepHeader, SubmitButton } from '@/pages/auth/signin-parts'
+import { BackButton, OtherWays, OtpField, RollingLabel, StepHeader, SubmitButton } from '@/pages/auth/signin-parts'
 import { identifierOf, isEmailId } from '@/lib/identifier'
 import type { StepProps } from '@/flows/types'
 import { fetchMagicLinkEnabled } from '@/lib/api-helpers'
@@ -25,6 +26,9 @@ export function CodeStep({ ctx, report, status, captcha, direction }: StepProps)
   // Emailed sign-in link: offered only when the public sign-in experience turns it on for email.
   const [magicLink, setMagicLink] = useState(false)
   useEffect(() => { void fetchMagicLinkEnabled().then(setMagicLink) }, [])
+  // Which action is running: `status.pending` is set for every run of the step, so the link label needs its own flag.
+  const [sendingLink, setSendingLink] = useState(false)
+  useEffect(() => { if (!status.pending) setSendingLink(false) }, [status.pending])
   useClearOnRefusal(status, () => setCode(''))
 
   const verify = (value: string) => {
@@ -74,8 +78,14 @@ export function CodeStep({ ctx, report, status, captcha, direction }: StepProps)
 
       {isEmail && magicLink && !signingUp && (
         <div className="mt-1 text-center">
-          <Button type="button" variant="ghost" size="sm" disabled={status.pending} onClick={() => report({ type: 'submit', value: { via: 'magic-link' } })}>
-            {status.pending && <Spinner aria-hidden />} {t('ul.email_me_a_sign_in_link', "Email me a sign-in link")}
+          <Button type="button" variant="ghost" size="sm" className="relative min-w-52 overflow-hidden" disabled={status.pending} onClick={() => { setSendingLink(true); report({ type: 'submit', value: { via: 'magic-link' } }) }}>
+            <AnimatePresence mode="popLayout" initial={false}>
+              <RollingLabel key={status.pending && sendingLink ? 'busy' : 'idle'}>
+                {status.pending && sendingLink
+                  ? <><Spinner aria-hidden /> {t('ul.sending_link', "Sending link…")}</>
+                  : t('ul.email_me_a_sign_in_link', "Email me a sign-in link")}
+              </RollingLabel>
+            </AnimatePresence>
           </Button>
         </div>
       )}

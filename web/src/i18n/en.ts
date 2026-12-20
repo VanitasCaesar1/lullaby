@@ -49,6 +49,7 @@ export const en: Record<string, string> = {
   "ul.verify_and_continue": "Verify and continue",
   "ul.didn_t_receive_the_code_resend": "Didn't receive the code? Resend",
   "ul.email_me_a_sign_in_link": "Email me a sign-in link",
+  "ul.sending_link": "Sending link…",
   "ul.other_sign_in_methods": "Other sign-in methods",
   "ul.use_password_instead": "Use password instead",
   "ul.use_passkey_instead": "Use passkey instead",

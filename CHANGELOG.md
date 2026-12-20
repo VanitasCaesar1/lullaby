@@ -180,6 +180,9 @@ Webhooks headers) are planned to go through one before 1.0 (`ROADMAP.md`).
 
 ### Changed
 
+- The hosted page that waits for an emailed sign-in link shows a tile in the accent's soft colour that drops in on a
+  spring, with an envelope of five pieces that pop in one after another; "Email me a sign-in link" rolls its label to
+  "Sending link…" while it works. Reduced motion and `data-motion="off"` fade the tile in without movement.
 - The hosted code field draws one cell per digit over the same single input, so paste, SMS autofill and screen
   readers work as before. The active cell has a steady caret, a digit springs into its cell, and a refused code shakes the
   cells for 400ms (a danger flash of their border with reduced motion or `motion = "off"`). Part names are unchanged.
