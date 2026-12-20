@@ -22,6 +22,11 @@
  * preview at 390 or 1280 pixels is what a visitor sees.
  *
  * The form parts inside the card are a little larger than the console's: a 52px field, pill buttons, soft tiles.
+ *
+ * The halo look: the card sits in a tray (a lip of the tray colour around it), the brand's mark sits in a field of dots
+ * at the top of the card, and fields are filled wells that turn to the card's colour when focused. The first page
+ * arrives in order (`data-arrive`): the tray rises, the dots unwind, the mark springs in, the rows rise and un-blur.
+ * The arrival's timings are the frame's own (`--sf-arrive-*`), longer than the tokens', because they play once.
  */
 
 /* In the `lullaby` layer, so an operator's custom CSS can override it. The order is declared again here because this
@@ -38,6 +43,15 @@
   --sf-ease: var(--lx-ease-out);
   --sf-shade: var(--lx-gray-12);
   --sf-card-radius: var(--lx-radius-5);
+  /* The tray's lip around the card, and the arrival's ease and timings (played once, on the first page). */
+  --sf-tray: var(--lx-tray);
+  --sf-tray-lip: 6px;
+  --sf-arrive-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --sf-arrive-rise: 900ms;
+  --sf-arrive-row: 700ms;
+  --sf-arrive-gap: 55ms;
+  /* A spring with a little overshoot, for the mark. */
+  --sf-spring: linear(0, 0.18 7%, 0.58 17%, 0.94 28%, 1.08 37%, 1.1 42%, 1.06 52%, 0.99 64%, 0.98 72%, 1 86%, 1);
   /* The text on the soft and outline buttons: the ink of the page for Lullaby's cream and navy primary, the accent's
      own text for a brand with an accent. Declared here, not in tokens.css: that block is in an earlier layer, so this
      default would win over it. */
@@ -87,7 +101,12 @@
   --lx-duration-slow: 0ms;
 }
 .sf[data-motion='off'] .sf__wrap,
-.sf[data-motion='off'] [class*='animate-slide'] { animation: none; }
+.sf[data-motion='off'] [class*='animate-slide'],
+.sf[data-motion='off'] .sf__dots,
+.sf[data-motion='off'] .sf__dots-turn,
+.sf[data-motion='off'] .sf__mark,
+.sf[data-motion='off'] .sf__halo-name,
+.sf[data-motion='off'][data-arrive] :where(.animate-slide-left, .animate-slide-right) > * { animation: none; }
 .sf[data-motion='off'] .sf__card * { transition-duration: 0ms; }
 
 /* The column that holds the card and the footer (the whole page unless the layout is split). */
@@ -113,18 +132,95 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--lx-space-5);
-  animation: sf-rise 360ms var(--sf-ease) both;
 }
+.sf[data-arrive] .sf__wrap { animation: sf-rise var(--sf-arrive-rise) var(--sf-arrive-ease) both; }
 .sf__wrap--wide { width: min(100%, 30rem); }
-/* Never from fully transparent: if the animation is paused or never runs, the card still shows. */
-@keyframes sf-rise { from { opacity: 0.4; transform: translateY(8px); } }
+@keyframes sf-rise { from { opacity: 0; transform: translateY(24px) scale(0.97); } }
 
-/* The app's logo, or the product mark and name. */
+/* The first arrival: each row of the step rises and un-blurs, one after another, after the tray. The slide a step
+   arrives with waits for the next step. */
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) { animation: none; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > * {
+  animation: sf-row var(--sf-arrive-row) var(--sf-arrive-ease) both;
+  animation-delay: calc(250ms + var(--sf-row, 7) * var(--sf-arrive-gap));
+}
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(1) { --sf-row: 1; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(2) { --sf-row: 2; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(3) { --sf-row: 3; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(4) { --sf-row: 4; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(5) { --sf-row: 5; }
+.sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > :nth-child(6) { --sf-row: 6; }
+@keyframes sf-row { from { opacity: 0; transform: translateY(14px); filter: blur(6px); } }
+
+/* The brand at the top of the card: the halo, or the wide logo. */
 .sf__brand {
   display: flex;
   min-height: 2.5rem;
   align-items: center;
   justify-content: center;
+  margin-bottom: var(--lx-space-4);
+}
+.sf__brand:has(.sf__halo) { margin-top: calc(-1rem * var(--lx-density)); margin-bottom: var(--lx-space-3); }
+.sf__halo-box { display: flex; flex-direction: column; align-items: center; }
+.sf__halo-name {
+  margin-top: calc(-0.75rem * var(--lx-density));
+  color: var(--sf-ink-2);
+  font-family: var(--lx-font-display);
+  font-size: 0.9375rem;
+  line-height: 1.3;
+}
+
+/* The halo: the mark in a field of dots that fades at its edge. The dots unwind into place on the first page, then
+   turn once every 90 seconds; the mark springs in after them and leans in under the pointer. */
+.sf__halo {
+  position: relative;
+  display: grid;
+  width: 7.5rem;
+  height: 7.5rem;
+  place-items: center;
+}
+.sf__dots {
+  position: absolute;
+  inset: 0;
+  color: var(--lx-fg-subtle);
+  -webkit-mask-image: radial-gradient(circle, currentColor 35%, transparent 72%);
+  mask-image: radial-gradient(circle, currentColor 35%, transparent 72%);
+}
+.sf__dots-turn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: sf-turn 90s linear infinite;
+}
+.sf__mark {
+  position: relative;
+  display: grid;
+  width: 3.25rem;
+  height: 3.25rem;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--lx-radius-mark);
+  corner-shape: squircle;
+  font-size: 1.375rem;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--sf-shade) 12%, transparent),
+    0 2px 4px color-mix(in srgb, var(--sf-shade) 12%, transparent),
+    0 10px 20px -8px color-mix(in srgb, var(--sf-shade) 45%, transparent);
+  transition: transform var(--lx-duration-base) var(--lx-ease-standard);
+}
+.sf__mark > span { font-size: inherit; }
+.sf__mark-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+@media (hover: hover) {
+  .sf__halo:hover .sf__mark { transform: scale(1.06) rotate(4deg); }
+}
+.sf[data-arrive] .sf__dots { animation: sf-dots-in 1400ms var(--sf-arrive-ease) 150ms both; }
+.sf[data-arrive] .sf__mark { animation: sf-mark-in 800ms var(--sf-spring) 300ms both; }
+.sf[data-arrive] .sf__halo-name { animation: sf-row var(--sf-arrive-row) var(--sf-arrive-ease) 250ms both; }
+@keyframes sf-turn { to { transform: rotate(360deg); } }
+@keyframes sf-dots-in { from { opacity: 0; transform: scale(0.8) rotate(-30deg); } }
+@keyframes sf-mark-in { from { opacity: 0; transform: scale(0.4) rotate(-12deg); } }
+@container sf (max-height: 640px) {
+  .sf__halo { width: 6.25rem; height: 6.25rem; }
 }
 .sf__logo {
   display: block;
@@ -169,14 +265,17 @@
   background: var(--lx-surface);
   color: var(--sf-ink);
   box-shadow:
-    0 1px 2px color-mix(in srgb, var(--sf-shade) 5%, transparent),
-    0 24px 48px -28px color-mix(in srgb, var(--sf-shade) 30%, transparent),
-    inset 0 0 0 1px var(--sf-line);
+    inset 0 0 0 1px var(--sf-line),
+    0 0 0 var(--sf-tray-lip) var(--sf-tray),
+    0 0 0 calc(var(--sf-tray-lip) + 1px) var(--sf-line),
+    0 24px 48px -28px color-mix(in srgb, var(--sf-shade) 30%, transparent);
 }
+.sf__card:has(.sf__halo) { padding-top: calc(1.25rem * var(--lx-density)); }
 .sf[data-elevation='flush'] .sf__card { box-shadow: inset 0 0 0 1px var(--lx-border-interactive); }
 @container sf (max-width: 640px) {
   .sf__main { align-items: flex-start; padding: calc(2rem * var(--lx-density)) 1rem calc(1.5rem * var(--lx-density)); }
   .sf__card { padding: calc(1.75rem * var(--lx-density)) 1.25rem calc(1.5rem * var(--lx-density)); }
+  .sf__card:has(.sf__halo) { padding-top: calc(1rem * var(--lx-density)); }
 }
 
 /* ── Foot ────────────────────────────────────────────────────────── */
@@ -282,21 +381,42 @@
 .sf--preview .sf__wrap { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sf__wrap { animation: none; }
+  .sf__wrap,
+  .sf__dots,
+  .sf__dots-turn,
+  .sf__mark,
+  .sf__halo-name,
+  .sf[data-arrive] :where(.animate-slide-left, .animate-slide-right) > * { animation: none; }
+  .sf__halo:hover .sf__mark { transform: none; }
 }
 
 /* ── The form inside the card ────────────────────────────────────────
    A 52px field shell, pill buttons, soft tiles. Unlayered on purpose: it wins over the shadcn utilities for the
    parts inside this card only, so the console's controls keep their own size. */
+/* Fields are filled wells: the subtle ground inside their 3:1 line (accessibility.mdx), the card's colour with the
+   focus ring when focused. */
 .sf__card [data-slot='input'],
 .sf__card [data-slot='input-group'] {
   height: var(--lx-input-height);
   border: 1px solid var(--lx-border-strong);
   border-radius: var(--lx-radius-control);
-  background: var(--lx-input-bg);
+  background: var(--lx-bg-subtle);
   padding-inline: 1rem;
-  transition: border-color var(--lx-duration-fast) var(--sf-ease), box-shadow var(--lx-duration-fast) var(--sf-ease);
+  transition:
+    background-color var(--lx-duration-base) var(--sf-ease),
+    border-color var(--lx-duration-fast) var(--sf-ease),
+    box-shadow var(--lx-duration-fast) var(--sf-ease);
 }
+@media (hover: hover) {
+  .sf__card [data-slot='input']:hover:not(:focus),
+  .sf__card [data-slot='input-group']:hover:not(:focus-within) { background: var(--lx-tray); }
+}
+.sf__card [data-slot='input']:focus,
+.sf__card [data-slot='input-group']:focus-within { background: var(--lx-surface); }
+/* An icon at the start of a field (the address, the password): quiet until the field is focused. */
+.sf__card [data-slot='input-group-addon'].sf__field-icon { padding-inline-end: 0.25rem; color: var(--lx-fg-subtle); transition: color var(--lx-duration-base) var(--sf-ease); }
+.sf__card [data-slot='input-group-addon'].sf__field-icon svg { width: 1.125rem; height: 1.125rem; }
+.sf__card [data-slot='input-group']:focus-within .sf__field-icon { color: var(--lx-fg-muted); }
 .sf__card [data-slot='input-group'] { padding-inline: 1rem 0; }
 .sf__card [data-slot='input-group-control'] { padding-inline: 0.25rem 1rem; font-size: 1rem; font-weight: 500; }
 .sf__card [data-slot='input-group-addon'] { padding: 0; color: var(--sf-ink); font-size: 1rem; font-weight: 600; gap: 0.5rem; }
@@ -308,6 +428,15 @@
 }
 /* Full-width buttons in the card are 48px pills. The primary stays the one action. */
 .sf__card [data-slot='button'].w-full { height: var(--lx-control-lg); font-size: 0.95rem; }
+/* They lift a pixel under the pointer and give a little when pressed. */
+@media (hover: hover) {
+  .sf__card [data-slot='button'].w-full:not(:disabled):hover:not(:active) { translate: 0 -1px; }
+}
+.sf__card [data-slot='button'].w-full:not(:disabled):active { scale: 0.985; }
+/* The rule between the primary and the other ways in is dashed. */
+.sf__card [data-lx-part='divider'] {
+  background: repeating-linear-gradient(90deg, var(--lx-border-strong) 0 4px, transparent 4px 8px);
+}
 /* The other ways in (SSO, directory): a soft tile, not an outline. */
 .sf__card [data-slot='button'][data-variant='outline'] {
   background: var(--lx-bg-subtle);

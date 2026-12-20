@@ -6,7 +6,8 @@
 import type { ReactNode } from 'react'
 import { CardHeader } from '@/components/soft/soft-kit'
 import { useId, useState } from 'react'
-import { ArrowLeft, Check, Eye, EyeOff } from 'lucide-react'
+import { ArrowLeft, Check, Eye, EyeOff, Lock } from 'lucide-react'
+import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/shadcn/input-group'
@@ -35,7 +36,10 @@ export function BackButton({
   )
 }
 
-/** The step's primary action: full width, one line; while it works it is `Button loading` with its "…ing" label. */
+/**
+ * The step's primary action: full width, one line; while it works it is `Button loading` with its "…ing" label. The
+ * label rolls: the old one leaves upwards as the new one rises in.
+ */
 export function SubmitButton({
   pending = false, busy, disabled = false, type = 'submit', onClick, id, children,
 }: {
@@ -49,9 +53,30 @@ export function SubmitButton({
   children: ReactNode
 }) {
   return (
-    <Button id={id} type={type} className="w-full" loading={pending} disabled={disabled} onClick={onClick}>
-      {pending ? busy ?? tr('parts.working', "Working…") : children}
+    <Button id={id} type={type} className="relative w-full overflow-hidden" loading={pending} disabled={disabled} onClick={onClick}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <RollingLabel key={pending ? 'busy' : 'idle'}>{pending ? busy ?? tr('parts.working', "Working…") : children}</RollingLabel>
+      </AnimatePresence>
     </Button>
+  )
+}
+
+const ROLL = { duration: 0.25, ease: [0.16, 1, 0.3, 1] } as const
+
+/** One label of a rolling button. On its way out it is hidden from assistive technology, so the name stays one label. */
+function RollingLabel({ children }: { children: ReactNode }) {
+  const present = useIsPresent()
+  return (
+    <motion.span
+      aria-hidden={present ? undefined : true}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -12 }}
+      transition={ROLL}
+      className="inline-flex items-center"
+    >
+      {children}
+    </motion.span>
   )
 }
 
@@ -183,7 +208,7 @@ export function OtpField({
   )
 }
 
-/** A password input with a show/hide button inside the field. */
+/** A password input with a lock at its start and a show/hide button at its end; the eye turns as it swaps. */
 export function PasswordField({
   label, value, onChange, autoComplete, placeholder, autoFocus, name, id, help,
 }: {
@@ -203,6 +228,9 @@ export function PasswordField({
   return (
     <SoftField label={label} htmlFor={fieldId} help={help}>
       <InputGroup>
+        <InputGroupAddon align="inline-start" className="sf__field-icon">
+          <Lock aria-hidden />
+        </InputGroupAddon>
         <InputGroupInput
           id={fieldId}
           name={name}
@@ -220,7 +248,18 @@ export function PasswordField({
             aria-pressed={shown}
             onClick={() => setShown((s) => !s)}
           >
-            {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={shown ? 'off' : 'on'}
+                initial={{ opacity: 0, scale: 0.6, rotate: -20 }}
+                animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                exit={{ opacity: 0, scale: 0.6, rotate: 20 }}
+                transition={{ duration: 0.2 }}
+                className="grid"
+              >
+                {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+              </motion.span>
+            </AnimatePresence>
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>

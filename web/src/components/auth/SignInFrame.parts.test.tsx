@@ -107,6 +107,35 @@ describe('the hosted card\'s part API', () => {
     expect(part(c, 'root')[0].hasAttribute('data-lx-step')).toBe(false)
   })
 
+  it('puts the brand at the top of the card: a mark in the halo, a wide logo without one', () => {
+    const c = frame()
+    const logo = part(c, 'card')[0].querySelector(':scope > [data-lx-part="logo"]')
+    expect(logo, 'the logo is the card\'s first part').toBe(part(c, 'card')[0].firstElementChild)
+    expect(logo?.querySelectorAll('.sf__dots circle').length).toBe(18 + 24 + 30)
+    expect(logo?.querySelector('.sf__dots')?.getAttribute('aria-hidden')).toBe('true')
+    expect(logo?.textContent).toContain(DEFAULT_BRAND.name)
+
+    const wide = part(frame({ logoUrl: 'https://acme.example/logo.svg' }), 'logo')[0]
+    expect(wide.querySelector('.sf__halo')).toBeNull()
+    expect(wide.querySelector('img')?.getAttribute('alt')).toBe(DEFAULT_BRAND.name)
+  })
+
+  it('plays the arrival on a live page only', () => {
+    const preview = part(frame(), 'root')[0]
+    expect(preview.hasAttribute('data-arrive')).toBe(false)
+    const live = render(
+      <MemoryRouter><SignInFrame brand={{ ...DEFAULT_BRAND }}><StepHeader title="Sign in" /></SignInFrame></MemoryRouter>,
+    ).container
+    expect(part(live, 'root')[0].hasAttribute('data-arrive')).toBe(true)
+  })
+
+  it('keeps one label in the rolling button\'s name while it changes', () => {
+    const { container, rerender } = render(<SubmitButton busy="Continuing…">Continue</SubmitButton>)
+    rerender(<SubmitButton pending busy="Continuing…">Continue</SubmitButton>)
+    const shown = [...part(container, 'button')[0].querySelectorAll('span:not([aria-hidden])')].map((s) => s.textContent)
+    expect(shown).toEqual(['Continuing…'])
+  })
+
   it('carries neither attribute when the page gives no id', () => {
     const c = frame()
     expect(part(c, 'root')[0].hasAttribute('data-lx-page')).toBe(false)
