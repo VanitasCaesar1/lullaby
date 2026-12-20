@@ -311,6 +311,7 @@ Pin UI (https://www.pinui.xyz) is MIT-licensed. These parts are adapted from its
 Lullaby's own tokens and words; no Pin UI name, mark, image, sound or font is used. No `LICENSE` file came with the
 downloaded source, so the copyright line names the project.
 
+- Magnify: the type specimen's loupe (`site/components/docs/type-magnifier.tsx`).
 - Luna Hero: the landing page's menu (`site/components/landing/nav-menu.tsx`).
 - Synais Footer: the landing page's wordmark footer (`site/components/landing/footer-word.tsx`).
 - Halo Sign In: the hosted sign-in's halo, tray and arrival (`web/src/components/auth/SignInFrame.tsx`).

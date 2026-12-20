@@ -5,6 +5,7 @@ import defaultMdxComponents, { createRelativeLink } from 'fumadocs-ui/mdx'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { Children, isValidElement, type ComponentProps } from 'react'
+import { TypeMagnifier } from '@/components/docs/type-magnifier'
 import { Pager } from '@/components/docs/pager'
 import { docsOgImageUrl } from '@/components/og/docs-og'
 import { repositoryUrl, siteDescription, socialMetadata } from '@/lib/site'
@@ -77,7 +78,7 @@ export default async function Page(props: Props) {
       ) : null}
       <DocsBody className={[opening === 'lede' ? 'lx-lede-first' : '', page.path === 'reference/errors.mdx' ? 'lx-stack-table' : ''].filter(Boolean).join(' ') || undefined}>
         {/* Links between pages are written as relative .mdx paths, so they also work on GitHub. */}
-        <Content components={{ ...defaultMdxComponents, p: Paragraph, a: createRelativeLink(source, page) }} />
+        <Content components={{ ...defaultMdxComponents, TypeMagnifier, p: Paragraph, a: createRelativeLink(source, page) }} />
       </DocsBody>
       <a
         className="lx-edit"
