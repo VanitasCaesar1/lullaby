@@ -1,0 +1,81 @@
+/*
+  The type specimen's loupe (components/docs/type-magnifier.tsx). The loupe holds a second copy of the sample, scaled
+  by --zoom and moved so the point under the pointer sits at the loupe's centre. Both copies take their type from the
+  site's own tokens, so what is enlarged is what the page really sets.
+*/
+.frame {
+  position: relative;
+  margin: 1.5rem 0;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 12px;
+  background: var(--color-fd-card);
+  color: var(--color-fd-foreground);
+  cursor: crosshair;
+  /* Vertical drags still scroll the page; horizontal ones move the loupe. */
+  touch-action: pan-y;
+  outline-offset: 3px;
+}
+
+.frame:focus-visible {
+  outline: 2px solid var(--color-fd-ring);
+}
+
+.sample {
+  box-sizing: border-box;
+  padding: 1.5rem 1.5rem;
+  font-kerning: normal;
+}
+
+.sample :where(p) {
+  margin: 0;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variation-settings: 'opsz' 72, 'SOFT' 100, 'WONK' 0;
+  text-wrap: balance;
+}
+
+.text {
+  margin-top: 0.75rem;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+  text-wrap: pretty;
+}
+
+.code {
+  margin-top: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-ligatures: none;
+}
+
+.loupe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--color-fd-background);
+  box-shadow:
+    0 0 0 2px var(--color-fd-border),
+    0 8px 24px rgb(0 0 0 / 0.25);
+  pointer-events: none;
+}
+
+.loupe[data-open='false'] {
+  visibility: hidden;
+}
+
+.copy {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
