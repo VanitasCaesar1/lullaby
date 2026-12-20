@@ -10,6 +10,7 @@ import { repoFacts } from '@/lib/repo-facts'
 import { repositoryUrl, withBase } from '@/lib/site'
 import { CodeListing } from './code'
 import { FooterMoon } from './footer-moon'
+import { FooterWord } from './footer-word'
 import { HalftoneMoon } from './halftone-moon'
 import { ArrowIcon, GitHubIcon } from './icons'
 import styles from './landing.module.css'
@@ -678,10 +679,16 @@ function Footer() {
           </nav>
         </div>
         <div className={styles.footBase}>
-          <p>Open source under <span className={styles.nowrap}>Apache-2.0.</span></p>
+          <p>
+            Open source under{' '}
+            <a href={`${blob}/LICENSE`} className={styles.nowrap}>
+              Apache-2.0.
+            </a>
+          </p>
           <FooterMoon />
         </div>
       </div>
+      <FooterWord />
     </footer>
   )
 }
