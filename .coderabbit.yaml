@@ -1,0 +1,409 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews every pull request on this repository. The rules it reviews against are the repository's own:
+# AGENTS.md, the skills in .claude/skills/, the Rust rules and the contracts promise. When a rule changes there, the
+# reviews follow; only the review-specific wording lives here.
+# Reference: https://docs.coderabbit.ai/reference/configuration
+# How to talk to it on a pull request: site/content/docs/contributing/development.mdx ("Code review").
+
+language: en-GB
+tone_instructions: >-
+  Plain, direct English. Lead with the defect and a concrete failing case, then the fix. No praise, no filler, no
+  emoji. Say how sure you are when you are not.
+early_access: false
+
+reviews:
+  # An identity provider: a missed bug here is an account takeover, so lean towards saying it.
+  profile: assertive
+  # Approval stays with people; CodeRabbit comments and posts its status only.
+  auto_approvals:
+    enabled: false
+  high_level_summary: true
+  high_level_summary_instructions: >-
+    Two to five bullets: what changed for an operator, an integrator or an end user, then anything that changes a
+    public name in contracts/, a migration, or a security property. Plain words, no marketing.
+  high_level_summary_in_walkthrough: true
+  review_status: true
+  review_details: true
+  commit_status: true
+  fail_commit_status: false
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  poem: false
+  in_progress_fortune: false
+  enable_prompt_for_ai_agents: true
+  suggested_reviewers: false
+  auto_assign_reviewers: false
+
+  # Only the repository's own labels (gh label list).
+  suggested_labels: true
+  auto_apply_labels: true
+  labeling_instructions:
+    - label: "area: server"
+      instructions: Changes under crates/api/ (handlers, routes, middleware, workers) that are not only tests.
+    - label: "area: auth"
+      instructions: Changes to passwords, codes, TOTP, passkeys, SAML or token signing, mostly crates/auth/.
+    - label: "area: oauth"
+      instructions: Changes to OAuth 2.0 or OpenID Connect behaviour (authorize, token, discovery, JWKS, clients).
+    - label: "area: sso"
+      instructions: Changes to organization single sign-on (SAML, OIDC connections) or SCIM.
+    - label: "area: storage"
+      instructions: Changes under crates/storage/ or migrations/.
+    - label: "area: hosted pages"
+      instructions: Changes to the hosted sign-in pages or their flows (web/src/flows, web/src/pages/auth).
+    - label: "area: console"
+      instructions: Changes to the admin console in web/.
+    - label: "area: account"
+      instructions: Changes to the account center in web/.
+    - label: "area: design system"
+      instructions: Changes to design tokens, the UI kit, branding or the emails' look.
+    - label: "area: emails and sms"
+      instructions: Changes to email or SMS messages or their providers.
+    - label: "area: auth-client"
+      instructions: Changes under packages/auth-client/.
+    - label: "area: testing"
+      instructions: Changes that are only tests, the browser suite (web/e2e) or CI workflows.
+    - label: "area: website"
+      instructions: Changes under site/ (the website and the docs).
+    - label: "area: deploy"
+      instructions: Changes to the Dockerfile, deploy/, release workflows or configuration defaults.
+    - label: breaking
+      instructions: >-
+        A public name or shape listed in contracts/ is removed, renamed, or changes type or status, or the changelog
+        gains a line under Breaking.
+    - label: security
+      instructions: >-
+        Fixes or changes a weakness in authentication, sessions, tokens, secrets, redirects or access control.
+    - label: performance
+      instructions: The main point of the change is speed, memory or load.
+    - label: dependencies
+      instructions: Only dependency versions change (Cargo.toml, Cargo.lock, package.json, package-lock.json).
+    - label: documentation
+      instructions: Only documentation changes (site/content/docs, README, docs/designs, *.md).
+
+  # Generated or binary files: their source is reviewed instead.
+  path_filters:
+    - "!packages/auth-client/src/generated/**"
+    - "!web/tests/visual/baselines/**"
+    - "!.claude/skills/auth-ui/SKILL.md"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.webp"
+    - "!**/*.woff"
+    - "!**/*.woff2"
+    - "!**/*.mp4"
+
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: |
+        Apply the Rust rules (site/content/docs/contributing/rust-rules.mdx, .claude/skills/rust-rules/SKILL.md):
+        - No unwrap, expect, unreachable! or panic! on any path a request can reach (tests and build scripts are fine).
+        - Errors go through the crate's thiserror enum and the one ApiError; no (StatusCode, String), and no storage
+          error text, stack trace or "does this account exist" hint in a response body.
+        - Async only: no block_in_place or block_on; Argon2 and key generation run in spawn_blocking.
+        - SQL uses $n binds and named columns, never SELECT * or string-built queries. A read-then-write is one
+          UPDATE ... WHERE ... RETURNING or a transaction with FOR UPDATE.
+        - Ceremony and OTP state lives in the cache with a TTL and is consumed once; a failed cache write is a 503,
+          never `let _ =`.
+        - Protocol and crypto come from crates (jsonwebtoken, webauthn-rs, totp-rs, argon2, hmac, subtle, samael,
+          openidconnect); flag hand-written parsing, signing or comparison of secrets.
+        - Secrets, tokens and codes never appear in URLs, logs, Debug or Serialize output, or fixtures. Logs use
+          tracing fields and never put an email, phone, name, token, code or IP next to a user id.
+        - Every state change on identity data writes an audit event.
+        - Fail closed: a missing audience, unknown client, unregistered redirect or missing cache in production refuses.
+        - Nothing is specific to one company, product, country or provider: names, providers and clocks are config.
+        - More than seven parameters becomes a params struct.
+        If a rule is broken on purpose, the commit or PR description must say which and why; flag it when it does not.
+    - path: "crates/api/src/{handlers,scim}/**/*.rs"
+      instructions: |
+        Run the security review checklist (.claude/skills/security-review/SKILL.md) on this file and report every
+        "no" as a finding:
+        - Each new or changed endpoint sits behind the right middleware or is deliberately public and rate-limited.
+        - Identity comes from the verified token or session, never from a body or form field.
+        - client_id is looked up; confidential clients prove the secret in constant time; public clients use PKCE.
+        - redirect_uri matches the client's registered list exactly, at authorize and at token exchange.
+        - JWT verification checks iss, aud, exp, nbf, the algorithm and kid.
+        - Impersonation tokens cannot reach admin, export, merge or deletion paths.
+        - Codes, OTPs, reset tokens and refresh tokens are consumed atomically; replay of a spent refresh token revokes
+          the family; attempt counters are atomic increments with a TTL.
+        - Input is length-capped and validated; errors do not echo input; X-Forwarded-For is trusted only from
+          configured proxies.
+        - Webhooks and notifications fire after commit.
+        - A test covers the negative path (forged, replayed, unregistered, wrong client), and a concurrency test
+          covers any consume or rotate.
+    - path: "crates/api/src/{middleware,routes,route_policy,web_session,cookies,protection,ratelimit,client_ip,security_headers,sso_binding,owner_grant,management_keys}.rs"
+      instructions: |
+        Run the security review checklist (.claude/skills/security-review/SKILL.md) on this file and report every
+        "no" as a finding:
+        - Each new or changed endpoint sits behind the right middleware or is deliberately public and rate-limited.
+        - Identity comes from the verified token or session, never from a body or form field.
+        - client_id is looked up; confidential clients prove the secret in constant time; public clients use PKCE.
+        - redirect_uri matches the client's registered list exactly, at authorize and at token exchange.
+        - JWT verification checks iss, aud, exp, nbf, the algorithm and kid.
+        - Impersonation tokens cannot reach admin, export, merge or deletion paths.
+        - Codes, OTPs, reset tokens and refresh tokens are consumed atomically; replay of a spent refresh token revokes
+          the family; attempt counters are atomic increments with a TTL.
+        - Input is length-capped and validated; errors do not echo input; X-Forwarded-For is trusted only from
+          configured proxies.
+        - Webhooks and notifications fire after commit.
+        - A test covers the negative path (forged, replayed, unregistered, wrong client), and a concurrency test
+          covers any consume or rotate.
+    - path: "crates/auth/**"
+      instructions: |
+        Token signing, passwords, TOTP, WebAuthn, SAML and OTP live here. Check constant-time comparison
+        (subtle::ConstantTimeEq), that keys and secrets never reach Debug output or logs, that algorithms are pinned
+        rather than taken from the token, and that SAML responses are verified (signature, audience, recipient,
+        NotOnOrAfter, InResponseTo, replay) before anything is read from them.
+    - path: "crates/storage/**"
+      instructions: |
+        sqlx repositories. Every query binds parameters and names its columns. Consumes and rotations are single
+        atomic statements or locked transactions. Secrets at rest (TOTP seeds, SSO secrets, backup codes) are hashed
+        or encrypted. A new DB-backed test uses a database named lullaby_test_*, creates its own rows with unique
+        markers and asserts deltas rather than absolute counts.
+    - path: "migrations/**"
+      instructions: |
+        001_baseline.sql holds the whole schema; later files are append-only and numbered after the highest existing
+        version. An already-merged migration file must never be edited or renumbered: sqlx refuses to boot on a changed
+        checksum, so flag any change to an existing file. Each new migration needs a rollback note, must be safe on a
+        live table (no long locks, add NOT NULL columns with a default or in steps, create indexes CONCURRENTLY where
+        possible) and must keep site/content/docs/reference/database.mdx accurate.
+    - path: "contracts/**"
+      instructions: |
+        These lists are what integrators depend on (contracts/README.md, site/content/docs/reference/compatibility.mdx).
+        They are written by UPDATE_CONTRACTS=1, UPDATE_OPENAPI=1 or UPDATE_DOCS=1 from the code, never by hand.
+        For every removed or renamed name, check that contracts/deprecations.toml has an entry (surface, name,
+        replacement, deprecated_in, deprecated_on, removed_in, reason) and CHANGELOG.md has a line under Deprecated or
+        Breaking. An error code is never renamed after 1.0. Call out every added name so the reviewer sees it.
+    - path: "packages/auth-client/openapi*.json"
+      instructions: |
+        Generated from the server by UPDATE_OPENAPI=1. Report any breaking change to an existing operation, parameter
+        or response (removed, renamed, narrowed, newly required) and check it is under Breaking in CHANGELOG.md.
+    - path: "packages/auth-client/**/*.ts"
+      instructions: |
+        The published @lullaby/auth-client package. Exports are a public contract (contracts/auth-client.txt). Native
+        apps hold tokens with PKCE; web apps use a backend-for-frontend with httpOnly cookies, so never store a
+        refresh token in localStorage or sessionStorage. Sign-out revokes the refresh token with
+        token_type_hint: 'refresh_token'.
+    - path: "web/src/**"
+      instructions: |
+        The hosted sign-in pages, account center and admin console. The design system in site/content/docs/design/
+        (digest: .claude/skills/auth-ui/SKILL.md) decides tokens, components and copy: flag raw colours, sizes or
+        radii where a --lx-* token exists, and one-off components that duplicate the kit. Copy is plain English and
+        comes from the i18n catalogues. Check accessibility: labels, focus order, visible focus, contrast, reduced
+        motion. Never put a token, code or secret in a URL, localStorage or a log.
+    - path: "web/src/flows/**"
+      instructions: |
+        A flow definition. Any change to which step follows which needs a matching spec change in web/e2e/flows, and
+        from 1.0 a behaviour change ships behind a named switch unless it is a security fix or makes the flow match
+        its definition. Say so when the PR has no browser-test change.
+    - path: "web/e2e/**"
+      instructions: |
+        Playwright browser suite. Steps are found by accessible name through fixtures/hosted.ts, never a CSS class.
+        Each test uses its own identity, its own X-Real-IP and its own OAuth request; codes and links come from the
+        capture server. No fixed sleeps. Flag a test changed to match a regression instead of the intended behaviour.
+    - path: "web/src/styles/tokens.css"
+      instructions: Generated by web/scripts/gen-tokens.mjs; the change belongs in its token table, not here.
+    - path: "site/content/docs/**"
+      instructions: |
+        The docs describe current behaviour, in plain British English. Check that every config key, environment
+        variable, route, error code and command named here exists in the code as written, and that examples are
+        complete and correct. errors.mdx is generated by UPDATE_DOCS=1; flag a hand edit.
+    - path: "site/**/*.{ts,tsx}"
+      instructions: >-
+        The website (Next.js and Fumadocs, a static export). No server-only APIs; it must build with npm run build.
+    - path: "docs/designs/**"
+      instructions: |
+        Design docs. Review for gaps a builder would hit: undefined terms, missing failure and rollback cases,
+        contradictions with existing designs in docs/designs/ or with contracts/, and security consequences.
+    - path: "CHANGELOG.md"
+      instructions: |
+        Entries go under Unreleased in the project's sections (Breaking, Behaviour, Deprecated, Changed, Fixed, Added)
+        and say what changed for the reader, including any key or setting they must change.
+    - path: ".github/workflows/**"
+      instructions: |
+        Least-privilege permissions, third-party actions pinned to a release tag or commit, no secrets in
+        pull_request runs from forks, no untrusted input (titles, branch names, bodies) interpolated into run:
+        scripts. CI has no private network: jobs start their own Postgres and Redis services.
+    - path: "{Dockerfile,deploy/**,config.toml,.env.example}"
+      instructions: |
+        config.toml never holds a secret (*_env keys name variables instead). No real hostnames, IPs, credentials or
+        company-specific defaults. Containers run as non-root with the smallest base that works.
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    # Stacked pull requests ("Stacked on #12") target another branch, so review those too.
+    base_branches:
+      - ".*"
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT REVIEW"
+
+  finishing_touches:
+    unit_tests:
+      enabled: true
+    autofix:
+      enabled: true
+    simplify:
+      enabled: false
+
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: >-
+        At most 72 characters. Says what changed in plain words, optionally after an area and a colon (for example
+        "Console groups: pick people from a list" or "lettre 0.11.26: fix five advisories"). No conventional-commit
+        prefix such as feat: or fix:, and not only "wip", "fix", "update" or "misc".
+    description:
+      mode: warning
+    issue_assessment:
+      mode: warning
+    custom_checks:
+      - name: One change per pull request
+        mode: warning
+        instructions: >-
+          Pass when every change in the diff serves one purpose stated in the description (one feature, fix,
+          refactor, docs change or dependency bump). Fail when the diff mixes unrelated work, for example a feature
+          plus an unrelated dependency bump or a refactor of an untouched area, and name the parts to split out.
+      - name: Changelog entry
+        mode: warning
+        instructions: >-
+          Pass when CHANGELOG.md gains a line under its Unreleased section, or when the change cannot be noticed by
+          anyone running or integrating Lullaby (only tests, CI, docs, the website, design docs, agent skills or
+          internal refactors). Fail when crates/, migrations/, web/src/, packages/auth-client/src/, config.toml,
+          Dockerfile or deploy/ change in a way an operator, integrator or user would notice and CHANGELOG.md has no
+          new line under Unreleased.
+      - name: Public contracts kept
+        mode: error
+        instructions: >-
+          A public name is an error code, authorize parameter, webhook event or payload field, X-Lullaby header,
+          token claim, scope, discovery field, custom-CSS part, state, variant or page id, design token, metric,
+          hosted page path, auth-client export or HTTP operation in the public or management OpenAPI document. Pass
+          when the diff adds, removes, renames or splits no public name; edits to contracts/ that change no name
+          (prose in contracts/README.md, comments, spelling) pass. When a name is added, pass only if the generated
+          record changes in the same diff: its list in contracts/ (contracts/webhooks/ for payloads), or for an HTTP
+          operation packages/auth-client/openapi.json or openapi.management.json. When a name is removed, renamed or
+          split, pass only if contracts/deprecations.toml holds an entry for it, added in this diff or in an earlier
+          release, whose removed_in is not later than the workspace version in Cargo.toml; from version 1.0 the
+          removal must also be a major release and at least 90 days after the entry's deprecated_on (before 1.0
+          there is no day floor). CHANGELOG.md must also gain a line under Deprecated or Breaking. Fail otherwise and name the missing piece.
+      - name: Flow changes have browser tests
+        mode: warning
+        instructions: >-
+          Pass when nothing under web/src/flows/ changes. When a flow definition there changes which step follows
+          which or what a step does, pass only if a spec under web/e2e/flows/ is added or changed in the same diff.
+      - name: Migrations append-only
+        mode: error
+        instructions: >-
+          Pass when no file under migrations/ is modified, renamed or deleted; adding new numbered files is allowed.
+          Fail when any existing migration file changes, 001_baseline.sql included: a pull request cannot show that
+          no deployment applied it, so a maintainer who has confirmed that overrides this check by hand.
+      - name: Tests with the fix
+        mode: warning
+        instructions: >-
+          Pass when the pull request does not fix a bug in crates/, web/src/ or packages/auth-client/src/. When it
+          does, pass only if the diff adds or changes a test that would fail without the fix.
+
+  tools:
+    clippy:
+      enabled: true
+    shellcheck:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    hadolint:
+      enabled: true
+    yamllint:
+      enabled: true
+    markdownlint:
+      enabled: true
+    squawk:
+      enabled: true
+    oasdiff:
+      enabled: true
+    osvScanner:
+      enabled: true
+    gitleaks:
+      enabled: true
+    trufflehog:
+      enabled: true
+    semgrep:
+      enabled: true
+    opengrep:
+      enabled: true
+    trivy:
+      enabled: true
+    checkov:
+      enabled: true
+    presidio:
+      enabled: true
+    oxc:
+      enabled: true
+    reactDoctor:
+      enabled: true
+    github-checks:
+      enabled: true
+    # SQLFluff needs a dialect config this repo does not keep; Squawk covers the Postgres migrations.
+    sqlfluff:
+      enabled: false
+    # No Biome or ESLint config in the repo: their defaults would only argue with the existing style.
+    biome:
+      enabled: false
+    eslint:
+      enabled: false
+    # The docs are MDX in British English; LanguageTool's defaults flag the spelling.
+    languagetool:
+      enabled: false
+
+chat:
+  auto_reply: true
+  art: false
+
+knowledge_base:
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - ".claude/skills/rust-rules/SKILL.md"
+      - ".claude/skills/security-review/SKILL.md"
+      - ".claude/skills/testing/SKILL.md"
+      - ".claude/skills/repo-workflow/SKILL.md"
+      - ".claude/skills/auth-ui/SKILL.md"
+      - "site/content/docs/contributing/rust-rules.mdx"
+      - "site/content/docs/contributing/security-testing.mdx"
+      - "site/content/docs/reference/compatibility.mdx"
+      - "contracts/README.md"
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
+
+code_generation:
+  unit_tests:
+    path_instructions:
+      - path: "crates/**/*.rs"
+        instructions: |
+          Follow .claude/skills/testing/SKILL.md. Handler tests use crates/api/src/test_support.rs (test_app,
+          request_json, test_state_with). DB-backed tests read LULLABY_TEST_DATABASE_URL, which must name a database
+          starting with lullaby_test_, return early when it is unset and say so in their first line, create their own
+          rows with unique *@example.invalid markers and assert deltas. Consumes and rotations get a concurrency test:
+          two tasks behind a barrier, exactly one Ok, and the loser's specific error. WebAuthn tests drive soft
+          passkeys from webauthn-authenticator-rs; never hand-build credential JSON. Cover the negative path.
+      - path: "web/src/**/*.{ts,tsx}"
+        instructions: |
+          Vitest (web/vitest.config.ts). Query by role and accessible name, not CSS classes. Hosted-flow behaviour is
+          tested in the Playwright suite under web/e2e/flows through fixtures/hosted.ts.
+      - path: "packages/auth-client/src/**/*.ts"
+        instructions: Vitest (packages/auth-client/vitest.config.ts). Never test the generated/ folder directly.

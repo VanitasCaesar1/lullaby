@@ -145,6 +145,34 @@ Rules:
   is built only if its commit passed the full matrix (`e2e-full`) and no CUJ spec (a test titled `CUJ <n>: ...`) is
   `test.fixme`.
 
+## Code review
+
+[CodeRabbit](https://www.coderabbit.ai) reviews every pull request that is ready for review (drafts wait until they are marked
+ready), including ones stacked on another branch. Its settings are `.coderabbit.yaml` at the root; it reviews against the same
+rules as people do (`AGENTS.md`, the skills in `.claude/skills/`, [Rust rules](./rust-rules.mdx) and
+`contracts/README.md`), so change a rule there, not in the CodeRabbit file. It comments and labels; approving and
+merging stay with a maintainer.
+
+Each review posts a `CodeRabbit` status and a walkthrough comment with pre-merge checks: the title, one change per pull
+request, a changelog line, public contracts kept, browser tests for flow changes, migrations append-only and a test
+with every bug fix. Two of them, public contracts kept and migrations append-only, are in error mode: when they fail,
+the `CodeRabbit` check fails. That blocks a merge only if branch protection on `main` requires the check; today none
+does, so read the walkthrough before merging. A maintainer can override a failed check with
+`@coderabbitai ignore pre-merge checks`. Answer its comments like any reviewer's: fix the code or reply with the
+reason. In a comment on the pull request:
+
+| Command | What it does |
+|---|---|
+| `@coderabbitai review` | review the commits since the last review |
+| `@coderabbitai full review` | review the whole pull request again |
+| `@coderabbitai pause`, `@coderabbitai resume` | stop and restart reviews on each push |
+| `@coderabbitai resolve` | resolve all of its comments |
+| `@coderabbitai generate unit tests` | propose tests for the change, following the testing rules |
+| `@coderabbitai configuration` | show the settings it is using |
+
+Put `WIP` in the title to skip a review until it is removed. A reply that teaches it something about the code base
+(a "learning") is kept for this repository only.
+
 ## The TypeScript client against a server
 
 `scripts/e2e.sh` starts the server and runs `packages/auth-client`'s round trip against it (identify, password
